@@ -1,3 +1,4 @@
+import * as auth from './api/portalAuth'
 
 import {
   BrowserRouter,
@@ -5,10 +6,9 @@ import {
   Routes,
   Route,
   useLocation,
-  useNavigate,
 } from 'react-router-dom'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useSyncExternalStore, useState } from 'react'
 import ErrorBoundary from './components/ErrorBoundary'
 import ErrorPage, { ErrorPreviewPage } from './components/ErrorPage'
 import CustomerPortalLayout from './components/CustomerPortalLayout'
@@ -43,51 +43,17 @@ function initialTheme() {
 
 function AppRoutes() {
   const location = useLocation()
-  const navigate = useNavigate()
+  const user = useSyncExternalStore(auth.subscribe, auth.currentUser)
+  const [ready, setReady] = useState(() => Boolean(auth.currentUser()))
+  const [problem, setProblem] = useState('')
+  useEffect(() => {
+    if (auth.currentUser()) return
+    let mounted = true
+    auth.restore().then(() => { if (mounted) setReady(true) })
+      .catch(() => { if (mounted) setProblem('Could not reach the portal. Check your connection.') })
+    return () => { mounted = false }
+  }, [])
   const [theme, setTheme] = useState(initialTheme)
-  const [serviceUsers, setServiceUsers] = useState([])
-  const [previewLogin, setPreviewLogin] = useState(null)
-  const demoPasswords = useRef(new Map())
-
-  function saveServiceUser({ email, password }, previousEmail = null) {
-    const login = email.trim().toLowerCase()
-
-    if (login !== previousEmail && demoPasswords.current.has(login)) {
-      throw new Error('This email already has a demo login.')
-    }
-
-    if (previousEmail && previousEmail !== login) demoPasswords.current.delete(previousEmail)
-    demoPasswords.current.set(login, password)
-    setServiceUsers(current => (
-      previousEmail
-        ? current.map(user => user.email === previousEmail ? { ...user, email: login } : user)
-        : [...current, { email: login, isEnabled: true }]
-    ))
-  }
-
-  function toggleServiceUser(email, isEnabled) {
-    setServiceUsers(current => current.map(user =>
-      user.email === email ? { ...user, isEnabled } : user,
-    ))
-  }
-
-  function handleLogin({ email, password }) {
-    const login = email.trim().toLowerCase()
-    const user = serviceUsers.find(item => item.email === login)
-    if (!user || demoPasswords.current.get(login) !== password) {
-      throw new Error('Enter the demo email and password created in Account Sharing.')
-    }
-    if (!user.isEnabled) throw new Error('Service access for this demo login is disabled.')
-
-    setPreviewLogin(user.email)
-    navigate('/services', { replace: true })
-  }
-
-  function handleSignOut() {
-    setPreviewLogin(null)
-    navigate('/', { replace: true })
-  }
-
   function toggleTheme() {
     setTheme(current => current === 'light' ? 'dark' : 'light')
   }
@@ -100,7 +66,14 @@ function AppRoutes() {
     }
   }, [theme])
 
-  if (previewLogin) {
+  if (!ready) return <main role="status">{problem || 'Opening your portal…'} {problem && <button onClick={() => window.location.reload()}>Retry</button>}</main>
+  if (!user) return (
+    <Routes>
+      <Route path="/" element={<SignupPage theme={theme} onToggleTheme={toggleTheme} onLogin={auth.login} onRegister={auth.register} />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
+  if (user.role === 'service_requester') {
     return (
       <ErrorBoundary resetKey={location.pathname}>
         <Routes>
@@ -109,7 +82,7 @@ function AppRoutes() {
               theme={theme}
               onToggleTheme={toggleTheme}
               serviceOnly
-              onSignOut={handleSignOut}
+              onSignOut={auth.logout} user={user}
             />
           }>
             <Route path="/services" element={<ServicesPage serviceOnly />} />
@@ -123,9 +96,9 @@ function AppRoutes() {
   return (
     <ErrorBoundary resetKey={location.pathname}>
       <Routes>
-        <Route path="/" element={<SignupPage theme={theme} onToggleTheme={toggleTheme} onLogin={handleLogin} />} />
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
 
-        <Route element={<CustomerPortalLayout theme={theme} onToggleTheme={toggleTheme} />}>
+        <Route element={<CustomerPortalLayout theme={theme} onToggleTheme={toggleTheme} onSignOut={auth.logout} user={user} />}>
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/equipment" element={<EquipmentPage />} />
           <Route path="/services" element={<ServicesPage />} />
@@ -136,12 +109,7 @@ function AppRoutes() {
           <Route path="/documents" element={<DocumentsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/account" element={
-            <AccountPage
-              serviceUsers={serviceUsers}
-              onSaveServiceUser={saveServiceUser}
-              getDemoPassword={email => demoPasswords.current.get(email) ?? ''}
-              onToggleServiceUser={toggleServiceUser}
-            />
+            <AccountPage onSignOut={auth.logout} />
           } />
         </Route>
 
@@ -163,6 +131,11 @@ function AppRoutes() {
 
 
 export default function App() {
+  const user = useSyncExternalStore(auth.subscribe, auth.currentUser)
+  return <Portal key={user?.email || "signed-out"} />
+}
+
+function Portal() {
   const [notificationData, setNotificationData] = useState(
     createNotificationsPreviewData,
   )

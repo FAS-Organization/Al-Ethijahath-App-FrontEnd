@@ -1,0 +1,109 @@
+// VITE_API_BASE_URL includes /api/v1. Production defaults to the same origin.
+const configured = import.meta.env?.VITE_API_BASE_URL
+const base = (configured || (import.meta.env?.DEV ? 'http://127.0.0.1:8000/api/v1' : '/api/v1')).replace(/\/+$/, '')
+const key = 'ethijahath.portal.tokens.v1'
+let refreshing
+let activeUser = null
+const listeners = new Set()
+export function subscribe(listener) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+export function currentUser() { return activeUser }
+function publish(user) {
+  activeUser = user
+  for (const listener of listeners) listener()
+}
+function tokens() {
+  try { return JSON.parse(sessionStorage.getItem(key)) } catch { return null }
+}
+function clear() {
+  sessionStorage.removeItem(key)
+  publish(null)
+}
+async function call(path, {body, access, method = body ? 'POST' : 'GET'} = {}) {
+  const response = await fetch(base + path, {
+    method, credentials: 'omit', cache: 'no-store',
+    headers: { ...(body && {'Content-Type': 'application/json'}),
+      ...(access && {Authorization: 'Bearer ' + access}) },
+    ...(body && {body: JSON.stringify(body)}),
+  })
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    const error = new Error(data?.message || data?.detail || 'Request failed. Please try again.')
+    error.status = response.status
+    error.fields = data?.errors
+    throw error
+  }
+  return data
+}
+function save(pair) {
+  if (!pair?.access || !pair.refresh) throw new Error('The server returned an incomplete session.')
+  sessionStorage.setItem(key, JSON.stringify({access: pair.access, refresh: pair.refresh}))
+}
+function allowed(user) { return ['customer', 'service_requester'].includes(user?.role) }
+
+export function register(payload) { return call('/auth/register/', {body: payload}) }
+export async function login(payload) {
+  const pair = await call('/auth/login/', {body: payload})
+  if (!allowed(pair.user)) {
+    await call('/auth/logout/', {body: {refresh: pair.refresh}})
+    throw new Error('Please use the staff admin to sign in with this account.')
+  }
+  save(pair)
+  publish(pair.user)
+}
+async function rotate(pair) {
+  try {
+    const next = await call('/auth/refresh/', {body: {refresh: pair.refresh}})
+    if (tokens()?.refresh !== pair.refresh) throw new Error('Your session has changed.')
+    save(next)
+    return next.access
+  } catch (error) {
+    if ([401,403].includes(error.status) && tokens()?.refresh === pair.refresh) clear()
+    throw error
+  }
+}
+export async function portalRequest(path, options = {}) {
+  const pair = tokens()
+  if (!pair?.access) throw new Error('Please sign in.')
+  try { return await call(path, {...options, access: pair.access}) }
+  catch (error) {
+    if (error.status !== 401) throw error
+    let next = tokens()
+    if (!next || (!activeUser && pair.refresh !== next.refresh)) throw error
+    if (next.access === pair.access) {
+      refreshing ??= rotate(pair).finally(() => { refreshing = null })
+      await refreshing
+      next = tokens()
+    }
+    if (!next) throw error
+    try { return await call(path, {...options, access: next.access}) }
+    catch (retryError) {
+      if (retryError.status === 401 && tokens()?.access === next.access) clear()
+      throw retryError
+    }
+  }
+}
+let restoring
+export function restore() {
+  restoring ??= restoreSession().finally(() => { restoring = null })
+  return restoring
+}
+async function restoreSession() {
+  if (!tokens()?.refresh) return
+  try {
+    const user = await portalRequest('/auth/me/')
+    if (allowed(user)) publish(user)
+    else clear()
+  } catch (error) {
+    if ([401,403].includes(error.status)) clear()
+    else throw error
+  }
+}
+export async function logout() {
+  if (refreshing) await refreshing.catch(() => {})
+  const pair = tokens()
+  if (pair?.refresh) await call('/auth/logout/', {body: {refresh: pair.refresh}})
+  clear()
+}

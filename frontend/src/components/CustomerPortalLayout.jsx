@@ -6,7 +6,7 @@ import CustomerNavbar from './CustomerNavbar'
 import PortalChat from './PortalChat'
 import PortalThemeToggle from './PortalThemeToggle'
 
-export default function CustomerPortalLayout({ theme, onToggleTheme, serviceOnly = false, onSignOut }) {
+export default function CustomerPortalLayout({ theme, onToggleTheme, serviceOnly = false, onSignOut, user }) {
   const { pathname } = useLocation()
   const scrollPositions = useRef(new Map())
 
@@ -39,8 +39,8 @@ export default function CustomerPortalLayout({ theme, onToggleTheme, serviceOnly
   return (
     <>
       <CustomerNavbar
-        companyName={notifications?.company_name}
-        customerName={notifications?.customer_name}
+        companyName={user.email}
+        customerName={user.name || user.email}
         theme={theme}
         enabledPages={serviceOnly ? ['services'] : undefined}
         serviceOnly={serviceOnly}

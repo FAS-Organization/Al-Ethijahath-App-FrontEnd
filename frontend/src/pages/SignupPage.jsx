@@ -235,7 +235,7 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
     setBusy(true)
 
     try {
-      await handler(payload)
+      const result = await handler(payload)
 
       form.reset()
       setVisible({})
@@ -243,7 +243,7 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
       setStatus(
         isLogin
           ? 'You are logged in.'
-          : 'Your registration was submitted. Follow the instructions provided by Al Ethijahath to continue.'
+          : (result?.message || 'Your account request is awaiting approval.')
       )
     } catch (error) {
       setStatus(
