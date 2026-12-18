@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams, useOutletContext } from 'react-router-dom'
-import { Link } from 'react-router-dom'
 import {
   ArrowRightIcon,
   CalendarBlankIcon,
@@ -23,7 +22,8 @@ import {
 import DateRangeFilter from '../components/DateRangeFilter'
 import useServiceFilterGlide from '../components/useServiceFilterGlide'
 import { inDateRange } from '../utils/dateRange'
-import { SERVICES_PREVIEW_DATA } from '../data/servicesPreviewData'
+import { downloadServiceDocument } from '../api/portalAuth'
+import { useServiceRecords, submitServiceRequest } from '../api/serviceRecords'
 import './ServicesPage.css'
 
 // =========================================================
@@ -146,10 +146,6 @@ const RESCHEDULE_NOTES = {
   alternative: 'We suggested another date for this visit.',
 }
 
-const APPROVAL_LINKS = {
-  quotation: '/quotations',
-}
-
 const TABS = [
   { value: 'active', label: 'Active' },
   { value: 'completed', label: 'Completed' },
@@ -225,7 +221,7 @@ function lastActivity(job) {
 
   if (stamps.length) return Math.max(...stamps)
 
-  const requested = new Date(job.requested_date).getTime()
+  const requested = new Date(job.requested_date || job.created_at).getTime()
 
   return Number.isFinite(requested) ? requested : 0
 }
@@ -292,7 +288,13 @@ function Progress({ status }) {
   if (current === undefined) return null
 
   const finished = status === 'completed'
-  let nextStepStart = 0
+  const delays = [0]
+  for (let index = 1; index < STEPS.length; index++) {
+    const quick = !finished && index < current
+    const previousRing = quick ? 80 : 260
+    const connector = quick ? 80 : 280
+    delays.push(delays[index - 1] + previousRing + connector)
+  }
 
   return (
     <ol key={status} ref={progressRef} className="sv-steps" aria-label="Service progress">
@@ -306,8 +308,7 @@ function Progress({ status }) {
 
         const lineDuration = !finished && index < current ? 80 : 280
         const ringDuration = !finished && index < current - 1 ? 80 : 260
-        const ringDelay = nextStepStart + (index === 0 ? 0 : lineDuration)
-        nextStepStart = ringDelay + ringDuration
+        const ringDelay = delays[index]
 
         return (
           <li
@@ -347,8 +348,6 @@ function Progress({ status }) {
 }
 
 function PendingAction({ action, machine, onOpenApproval }) {
-  const to = APPROVAL_LINKS[action.type]
-
   return (
     <div className="sv-attention" role="group" aria-label="Action needed">
       <WarningCircleIcon size={22} aria-hidden="true" />
@@ -358,12 +357,7 @@ function PendingAction({ action, machine, onOpenApproval }) {
         {action.detail && <p>{action.detail}</p>}
       </div>
 
-      {to ? (
-        <Link className="sv-action sv-action--solid" to={to}>
-          Review
-          <ArrowRightIcon size={16} aria-hidden="true" />
-        </Link>
-      ) : (
+      {onOpenApproval && (
         <button
           className="sv-action sv-action--solid"
           type="button"
@@ -516,7 +510,7 @@ function Machine({
       {latest && (
         <div className="sv-latest">
           <span className="sv-latest-label">Latest update</span>
-          <p>{latest.message}</p>
+          <p>{latest.message || MACHINE_STATUSES[latest.status] || 'Status updated'}</p>
           <time dateTime={latest.event_at}>
             {formatDate(latest.event_at, true)}
           </time>
@@ -563,7 +557,7 @@ function Machine({
           <ActionButton
             key={document.id}
             available={
-              document.status === 'ready' && Boolean(onOpenDocument)
+              document.file_url && Boolean(onOpenDocument)
             }
             title="This document is not connected yet."
             onClick={() => onOpenDocument?.(document)}
@@ -602,7 +596,7 @@ function JobCard(props) {
             </span>
             <span className="sv-card-meta-item">
               <CalendarBlankIcon size={15} aria-hidden="true" />
-              Requested {formatDate(job.requested_date)}
+              Requested {formatDate(job.requested_date || job.created_at)}
             </span>
           </p>
         </div>
@@ -645,15 +639,15 @@ function todayValue() {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
-function RequestDialog({ options, isDemo, onSubmit, onClose, allowPhoto = true, serviceOnly = false }) {
+function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto = true, serviceOnly = false }) {
   const dialogRef = useRef(null)
   const sites = options?.sites || []
   const allEquipment = options?.equipment || []
 
   const [siteId, setSiteId] = useState(
-    sites.length === 1 ? String(sites[0].id) : ''
+    initialMachine ? String(initialMachine.site_id) : sites.length === 1 ? String(sites[0].id) : ''
   )
-  const [equipmentIds, setEquipmentIds] = useState([])
+  const [equipmentIds, setEquipmentIds] = useState(initialMachine ? [initialMachine.id] : [])
   const [description, setDescription] = useState('')
   const [date, setDate] = useState('')
   const [photo, setPhoto] = useState(null)
@@ -692,7 +686,7 @@ function RequestDialog({ options, isDemo, onSubmit, onClose, allowPhoto = true, 
 
     if (!file) return
 
-    if (!file.type.startsWith('image/')) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       setPhoto(null)
       setErrors(old => ({ ...old, photo: 'Choose an image file (JPG, PNG or WebP).' }))
       return
@@ -750,20 +744,13 @@ function RequestDialog({ options, isDemo, onSubmit, onClose, allowPhoto = true, 
       equipment_ids: equipmentIds,
       description: description.trim(),
       preferred_date: date || null,
-      photo, // File or null. Send as multipart/form-data when the API is connected.
+      photo,
     }
 
     setPhase('sending')
 
     try {
-      if (onSubmit) {
-        await onSubmit(payload)
-      } else if (isDemo) {
-        await new Promise(resolve => setTimeout(resolve, 700))
-      } else {
-        throw new Error('Service requests are not connected yet.')
-      }
-
+      await onSubmit(payload)
       setPhase('done')
     } catch (error) {
       setFailure(
@@ -780,7 +767,7 @@ function RequestDialog({ options, isDemo, onSubmit, onClose, allowPhoto = true, 
       ref={dialogRef}
       className="sv-dialog"
       aria-labelledby="sv-request-title"
-      onClose={onClose}
+      onClose={() => onClose(phase === 'done')}
       onCancel={event => {
         if (sending) event.preventDefault()
       }}
@@ -808,14 +795,9 @@ function RequestDialog({ options, isDemo, onSubmit, onClose, allowPhoto = true, 
       {phase === 'done' ? (
         <div className="sv-dialog-done" role="status">
           <CheckCircleIcon size={44} weight="fill" aria-hidden="true" />
-          <h3>{serviceOnly && isDemo ? 'Request previewed' : 'Request sent'}</h3>
+          <h3>Request sent</h3>
           {!serviceOnly && (
             <p>We received your request. You can follow it here once it is accepted.</p>
-          )}
-          {isDemo && !onSubmit && (
-            <p className="sv-dialog-demo">
-              Preview mode: nothing was actually sent.
-            </p>
           )}
           <button className="sv-primary" type="button" onClick={closeDialog}>
             Done
@@ -985,8 +967,14 @@ function RequestDialog({ options, isDemo, onSubmit, onClose, allowPhoto = true, 
     </dialog>
   )
 }
-export default function ServicesPage({
-  data = SERVICES_PREVIEW_DATA,
+export default function ServicesPage({ serviceOnly = false }) {
+  const records = useServiceRecords(serviceOnly ? 'request' : 'services')
+  return <ServiceList {...records} serviceOnly={serviceOnly}
+    onRequestService={submitServiceRequest} onOpenDocument={downloadServiceDocument} />
+}
+
+function ServiceList({
+  data, refresh,
   loading = false,
   error = '',
   onRequestService,
@@ -995,7 +983,7 @@ export default function ServicesPage({
   onOpenApproval,
   serviceOnly = false,
 }) {
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const initialServiceReference = searchParams.get('service') || ''
 
   const { theme = 'light' } = useOutletContext() ?? {}
@@ -1007,7 +995,9 @@ export default function ServicesPage({
   const [type, setType] = useState('all')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
-  const [requestOpen, setRequestOpen] = useState(false)
+  const requestedId = searchParams.get('request')
+  const [requestOpen, setRequestOpen] = useState(Boolean(requestedId))
+  const initialMachine = data?.request_options.equipment.find(item => String(item.id) === requestedId)
 
   const ready = !loading && !error && Boolean(data)
   const filterTabsRef = useServiceFilterGlide(tab, ready)
@@ -1060,10 +1050,12 @@ export default function ServicesPage({
 
       return (
         matchesTab &&
-        searchText.includes(query.trim().toLowerCase()) &&
+        (initialServiceReference && query === initialServiceReference
+          ? job.machines.some(machine => machine.reference === query) || String(job.id) === query
+          : searchText.includes(query.trim().toLowerCase())) &&
         (site === 'all' || String(job.site.id) === site) &&
         (type === 'all' || job.job_type === type) &&
-        inDateRange(job.requested_date, dateFrom, dateTo)
+        inDateRange(job.requested_date || job.created_at, dateFrom, dateTo)
       )
     })
     .sort((a, b) => lastActivity(b) - lastActivity(a))
@@ -1100,7 +1092,7 @@ export default function ServicesPage({
             <button
               className="sv-primary"
               type="button"
-              disabled={!ready}
+              disabled={!ready || !data.request_options.sites.length}
               onClick={() => setRequestOpen(true)}
             >
               <PlusIcon size={18} aria-hidden="true" />
@@ -1108,6 +1100,8 @@ export default function ServicesPage({
             </button>
           </div>
 
+          {ready && !data.request_options.sites.length && <p>No active site is available for service requests.</p>}
+          {serviceOnly && error && <p role="alert">Could not load service options. Please refresh.</p>}
           {serviceOnly && (
             <p className="sv-demo-notice">Service access only · Request a service to continue.</p>
           )}
@@ -1142,13 +1136,6 @@ export default function ServicesPage({
 
           {ready && (
             <>
-              {data.is_demo && (
-                <p className="sv-demo-notice">
-                  Preview mode · Fictional service jobs. No live backend
-                  connection.
-                </p>
-              )}
-
               <section className="sv-summary" aria-label="Service summary">
                 {[
                   {
@@ -1329,9 +1316,21 @@ export default function ServicesPage({
           <RequestDialog
             options={data.request_options}
             serviceOnly={serviceOnly}
-            isDemo={Boolean(data.is_demo)}
+            initialMachine={initialMachine}
             onSubmit={onRequestService}
-            onClose={() => setRequestOpen(false)}
+            onClose={sent => {
+              setRequestOpen(false)
+              if (requestedId || sent) setSearchParams({}, { replace: true })
+              if (sent && !serviceOnly) {
+                setTab('active')
+                setQuery('')
+                setSite('all')
+                setType('all')
+                setDateFrom('')
+                setDateTo('')
+                refresh()
+              }
+            }}
           />
           )}
       </div>

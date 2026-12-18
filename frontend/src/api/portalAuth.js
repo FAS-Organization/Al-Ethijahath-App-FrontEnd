@@ -22,11 +22,12 @@ function clear() {
   publish(null)
 }
 async function call(path, {body, access, asBlob, method = body ? 'POST' : 'GET'} = {}) {
+  const multipart = body instanceof FormData
   const response = await fetch(base + path, {
     method, credentials: 'omit', cache: 'no-store',
-    headers: { ...(body && {'Content-Type': 'application/json'}),
+    headers: { ...(body && !multipart && {'Content-Type': 'application/json'}),
       ...(access && {Authorization: 'Bearer ' + access}) },
-    ...(body && {body: JSON.stringify(body)}),
+    ...(body && {body: multipart ? body : JSON.stringify(body)}),
   })
   if (response.ok && asBlob) return response.blob()
   const data = await response.json().catch(() => null)
@@ -107,4 +108,24 @@ export async function logout() {
   const pair = tokens()
   if (pair?.refresh) await call('/auth/logout/', {body: {refresh: pair.refresh}})
   clear()
+}
+
+export async function downloadDocument(item) {
+  const match = /^\/api\/v1(\/customer\/files\/(?:pdf|contract|attachment|monthly)\/\d+\/)$/.exec(item.url || item.file_url)
+  if (!match) throw new Error('Unknown document URL')
+  const blob = await portalRequest(match[1], { asBlob: true })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = item.title || (item.document_number || 'Service') + '.pdf'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+}
+
+export async function downloadServiceDocument(item) {
+  try {
+    await downloadDocument(item)
+  } catch {
+    window.alert('Could not download this document. Please try again.')
+  }
 }

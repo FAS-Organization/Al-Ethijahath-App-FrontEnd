@@ -24,9 +24,9 @@ import {
   YAxis,
 } from 'recharts'
 
-import { useOutletContext } from 'react-router-dom'
+import { useNavigate, useOutletContext } from 'react-router-dom'
 import { CustomerFeed } from '../api/customerFeed'
-import { portalRequest } from '../api/portalAuth'
+import { downloadDocument, portalRequest } from '../api/portalAuth'
 import './DashboardPage.css'
 
 // =========================================================
@@ -345,19 +345,8 @@ function ActionButton({ children, onAction, item }) {
 //   instead of calculating account totals from one page.
 // =========================================================
 
-async function downloadDocument(item) {
-  const match = /^\/api\/v1(\/customer\/files\/(?:pdf|contract|attachment|monthly)\/\d+\/)$/.exec(item.url)
-  if (!match) throw new Error('Unknown document URL')
-  const blob = await portalRequest(match[1], { asBlob: true })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = item.title || 'Download'
-  link.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 60000)
-}
-
 export default function DashboardPage() {
+  const navigate = useNavigate()
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -367,7 +356,8 @@ export default function DashboardPage() {
     }).catch(problem => { if (active) setError(problem.message) })
     return () => { active = false }
   }, [])
-  return <Dashboard data={data} loading={!data && !error} error={error} />
+  return <Dashboard data={data} loading={!data && !error} error={error}
+    onOpenEquipment={item => navigate('/equipment?equipment=' + item.id)} />
 }
 
 function Dashboard({

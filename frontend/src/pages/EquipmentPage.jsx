@@ -10,8 +10,9 @@ import {
   XIcon,
 } from '@phosphor-icons/react'
 
-import { useOutletContext } from 'react-router-dom'
-import { EQUIPMENT_PREVIEW_DATA } from '../data/equipmentPreviewData'
+import { useNavigate, useSearchParams, useOutletContext } from 'react-router-dom'
+import { downloadServiceDocument } from '../api/portalAuth'
+import { useServiceRecords } from '../api/serviceRecords'
 import './EquipmentPage.css'
 
 // =========================================================
@@ -233,7 +234,7 @@ function ServiceRecord({
           <ActionButton
             key={document.id}
             available={
-              document.status === 'ready' &&
+              document.file_url &&
               Boolean(onOpenDocument)
             }
             onClick={() => onOpenDocument?.(document)}
@@ -261,6 +262,7 @@ function ServiceRecord({
 // =========================================================
 
 function EquipmentCard({
+  initiallyOpen,
   item,
   onOpenService,
   onOpenCoverage,
@@ -320,6 +322,13 @@ function EquipmentCard({
       document.body.style.overflow = previousOverflow
     }
   }, [open])
+
+  useEffect(() => {
+    if (initiallyOpen && !dialogRef.current.open) {
+      dialogRef.current.showModal()
+      setOpen(true)
+    }
+  }, [initiallyOpen])
 
   function openDetails() {
     const dialog = dialogRef.current
@@ -617,7 +626,7 @@ function EquipmentCard({
 
           <section className="eq-dialog-section">
             <div className="eq-section-title">
-              <h3>Scheduled visits</h3>
+              <h3>Next visits by service</h3>
               <CalendarBlankIcon size={19} aria-hidden="true" />
             </div>
 
@@ -697,7 +706,7 @@ function EquipmentCard({
           <p>Service progress and final reports belong to each service record.</p>
 
           <ActionButton
-            available={Boolean(onRequestService) && !item.is_retired}
+            available={Boolean(onRequestService) && !item.is_retired && item.current_site.id !== 'unassigned'}
             onClick={() => followAction(onRequestService, item)}
           >
             Request service
@@ -712,8 +721,19 @@ function EquipmentCard({
 // MY EQUIPMENT PAGE
 // =========================================================
 
-export default function EquipmentPage({
-  data = EQUIPMENT_PREVIEW_DATA,
+export default function EquipmentPage() {
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const records = useServiceRecords('equipment')
+  const selected = params.get('equipment')
+  return <EquipmentList {...records} selected={selected}
+    onOpenService={record => navigate('/services?service=' + encodeURIComponent(record.reference || record.job.id))}
+    onOpenDocument={downloadServiceDocument}
+    onRequestService={item => navigate('/services?request=' + item.id)} />
+}
+
+function EquipmentList({
+  data, selected,
   loading = false,
   error = '',
   onOpenService,
@@ -727,7 +747,7 @@ export default function EquipmentPage({
   const [query, setQuery] = useState('')
   const [site, setSite] = useState('all')
   const [coverageFilter, setCoverageFilter] = useState('all')
-  const [recordFilter, setRecordFilter] = useState('current')
+  const [recordFilter, setRecordFilter] = useState(selected ? 'all' : 'current')
   const [activityFilter, setActivityFilter] = useState('all')
 
   const ready = !loading && !error && Boolean(data)
@@ -852,12 +872,6 @@ export default function EquipmentPage({
 
           {ready && (
             <>
-              {data.is_demo && (
-                <p className="eq-demo-notice">
-                  Preview mode · Fictional equipment records.
-                  No live backend connection.
-                </p>
-              )}
               <section className="eq-summary" aria-label="Equipment summary">
                 {[
                   {
@@ -991,6 +1005,7 @@ export default function EquipmentPage({
                     <EquipmentCard
                       key={item.id}
                       item={item}
+                      initiallyOpen={String(item.id) === selected}
                       onOpenService={onOpenService}
                       onOpenCoverage={onOpenCoverage}
                       onOpenAppointment={onOpenAppointment}
