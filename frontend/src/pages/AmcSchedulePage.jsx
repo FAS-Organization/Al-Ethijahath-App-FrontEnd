@@ -1256,7 +1256,7 @@ function ScheduleContent({ data, handlers }) {
   const { search } = useLocation()
   const params = new URLSearchParams(search)
   const target = data.appointments.find(a => a.id === Number(params.get('appointment') || params.get('reschedule')))
-  const [tab, setTab] = useState(params.has('request') ? 'requests' : target ? 'schedule' : 'contracts')
+  const [tab, setTab] = useState(params.has('request') ? 'requests' : target ? 'schedule' : params.get('tab') === 'monthly' ? 'monthly' : 'contracts')
   useEffect(() => {
     const requestId = new URLSearchParams(search).get('request')
     if (requestId) document.getElementById('request-' + requestId)?.scrollIntoView({ block: 'center' })

@@ -390,7 +390,7 @@ function Dashboard({
   const currency = currencies.includes(chosenCurrency) ? chosenCurrency : (currencies[0] || data?.currency || 'SAR')
   const invoices = allInvoices.filter(invoice => invoice.currency === currency)
   const pendingServiceCharges = ready ? (data.pendingServiceCharges ?? []) : []
-  const documents = ready ? data.documents : []
+  const documents = ready ? [...data.documents].sort((a, b) => new Date(b.issuedOn) - new Date(a.issuedOn)) : []
   const notificationStore = useContext(CustomerFeed)
 
   const notifications = ready
@@ -1124,9 +1124,11 @@ function Dashboard({
               {/* REPORTS AND COMPLETION CARDS */}
               <section className="ed-panel" id="documents">
                 <SectionHeading
-                  title="Latest reports & completion cards"
-                  description="Inspection reports and completed-job documents"
-                />
+                  title="Reports & documents"
+                  description="Recent records from your document archive"
+                >
+                  <Link className="ed-inline-link" to="/documents">View all documents</Link>
+                </SectionHeading>
 
                 {!documents.length ? (
                   <EmptyState>No documents have been issued yet.</EmptyState>
@@ -1140,7 +1142,7 @@ function Dashboard({
 
                         <div>
                           <h3>{item.title}</h3>
-                          <p className="ed-muted">{item.type} · {item.job}</p>
+                          <p className="ed-muted">{item.type.replaceAll('_', ' ')} · {item.job}</p>
                           <p className="ed-muted">{formatDate(item.issuedOn)}</p>
 
                           {item.url ? (

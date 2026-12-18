@@ -1160,3 +1160,26 @@ body:has(.dp-page) {
     transition: none !important;
   }
 }
+
+.dp-viewer {
+  width: min(950px, 94vw);
+  margin: auto;
+  padding: 16px;
+  border: 1px solid var(--dp-line);
+  border-radius: 12px;
+  background: var(--dp-surface);
+  color: var(--dp-text);
+}
+
+.dp-viewer::backdrop { background: rgb(0 0 0 / 55%); }
+.dp-viewer header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dp-viewer strong { overflow-wrap: anywhere; }
+.dp-viewer p { color: var(--dp-muted); font-size: 13px; }
+.dp-viewer :is(iframe, img) {
+  display: block;
+  width: 100%;
+  height: 65dvh;
+  object-fit: contain;
+  margin: 12px 0;
+  border: 0;
+}

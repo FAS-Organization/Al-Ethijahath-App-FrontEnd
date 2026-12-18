@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
 import {
   DownloadSimpleIcon,
@@ -16,9 +16,8 @@ import {
 
 import DateRangeFilter from '../components/DateRangeFilter'
 import { inDateRange } from '../utils/dateRange'
-import { createDocumentsPreviewData } from '../data/documentsPreviewData'
+import { portalRequest, documentBlob, downloadDocument } from '../api/portalAuth'
 import './DocumentsPage.css'
-
 
 const DOCUMENT_TYPES = [
   {
@@ -52,6 +51,11 @@ const DOCUMENT_TYPES = [
     icon: CalendarBlankIcon,
   },
   {
+    value: 'monthly_summary',
+    label: 'Monthly summaries',
+    icon: CalendarBlankIcon,
+  },
+  {
     value: 'attachment',
     label: 'Service files',
     icon: PaperclipIcon,
@@ -63,7 +67,8 @@ const TYPE_MAP = Object.fromEntries(
 )
 
 const STATUS_LABELS = {
-  pending_approval: 'Awaiting signature',
+  pending_approval: 'Awaiting approval',
+  published: 'Published',
   approved: 'Approved',
   sent: 'Awaiting approval',
   rejected: 'Rejected',
@@ -99,29 +104,62 @@ function dateValue(value) {
   return Number.isFinite(timestamp) ? timestamp : 0
 }
 
-function safeFileUrl(value) {
-  if (!value) return null
-
-  try {
-    const url = new URL(value, window.location.origin)
-
-    return ['https:', 'http:'].includes(url.protocol) ? url.href : null
-  } catch {
-    return null
+function archiveRow(row) {
+  const service = '/services?service=' + encodeURIComponent(row.reference || '')
+  const destinations = {
+    attachment: [service, 'View service', 'Uploaded'],
+    completion: [service, 'View service', 'Published'],
+    inspection: ['/quotations', 'Inspections & quotations', 'Published'],
+    quotation: ['/quotations', 'View quotations', 'Published'],
+    invoice: ['/billing', 'Invoices & payments', 'Published'],
+    contract: ['/maintenance?contract=' + row.id.slice('contract-'.length), 'View contract', 'Starts'],
+    monthly_summary: ['/maintenance?tab=monthly', 'Monthly summaries', 'Month starting'],
+  }
+  const [destination, destination_label, date_label] = destinations[row.type] || destinations.attachment
+  const number = row.number || row.reference || row.id
+  return {
+    ...row, number, destination, destination_label, date_label,
+    filename: row.filename || (row.type === 'monthly_summary' ? number + '-' + row.date
+      : row.type === 'attachment' ? number + '-' + row.id : number),
   }
 }
 
-function DocumentRow({ record, isDemo }) {
+function FilePreview({ file, title, onClose }) {
+  const dialog = useRef(null)
+  const media = useRef(null)
+  useEffect(() => {
+    const url = URL.createObjectURL(file)
+    media.current.src = url
+    if (!dialog.current.open) dialog.current.showModal()
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  return (
+    <dialog ref={dialog} className="dp-viewer" aria-label={title} onClose={onClose}>
+      <header>
+        <strong>{title}</strong>
+        <button type="button" className="dp-button" onClick={() => dialog.current.close()}>Close</button>
+      </header>
+      {(file.type === 'application/pdf'
+        ? <iframe ref={media} title={title} />
+        : <img ref={media} alt={title} />)}
+      <p>If the preview is unavailable, close it and download the file.</p>
+    </dialog>
+  )
+}
+
+function DocumentRow({ record }) {
+  const [preview, setPreview] = useState(null)
+
   const [downloading, setDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState('')
   const busyRef = useRef(false)
 
   const type = TYPE_MAP[record.type] || TYPE_MAP.attachment
   const Icon = type.icon
-  const fileUrl = safeFileUrl(record.file_url)
+  const fileUrl = record.file_url
   const statusLabel = STATUS_LABELS[record.source_status]
 
-  async function downloadFile() {
+  async function loadFile(open) {
     if (!fileUrl || busyRef.current) return
 
     busyRef.current = true
@@ -129,45 +167,19 @@ function DocumentRow({ record, isDemo }) {
     setDownloadError('')
 
     try {
-      const response = await fetch(fileUrl, {
-        signal: AbortSignal.timeout(30000),
-      })
-
-      if (!response.ok) {
-        throw new Error('The file could not be downloaded. Please try again.')
+      if (open) {
+        const file = await documentBlob(record)
+        if (!['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+          throw new Error('Preview unavailable for this format. Please download the file.')
+        }
+        setPreview(file)
+      } else {
+        await downloadDocument(record)
       }
 
-      const file = await response.blob()
-
-      if (!file.size) {
-        throw new Error('The downloaded file is empty. Please contact our team.')
-      }
-
-      if (
-        record.type !== 'attachment' &&
-        (await file.slice(0, 5).text()) !== '%PDF-'
-      ) {
-        throw new Error(
-          'A valid PDF was not returned. Refresh the page and try again.',
-        )
-      }
-
-      const url = URL.createObjectURL(file)
-      const link = document.createElement('a')
-
-      link.href = url
-      link.download = record.filename || record.number || 'document'
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
     } catch (error) {
-      setDownloadError(
-        error.name === 'TimeoutError'
-          ? 'The download timed out. Please try again.'
-          : error.message || 'The file could not be downloaded.',
-      )
+      setDownloadError(error.status ? 'File unavailable. Refresh the archive or contact our team.' : error.message)
+
     } finally {
       busyRef.current = false
       setDownloading(false)
@@ -188,7 +200,7 @@ function DocumentRow({ record, isDemo }) {
             {record.version != null ? ` · Version ${record.version}` : ''}
           </span>
           <small>
-            {record.equipment || record.description}
+            {record.equipment || record.site_names.join(' · ')}
           </small>
         </span>
 
@@ -207,7 +219,7 @@ function DocumentRow({ record, isDemo }) {
           ) : null}
 
           <span className="dp-file-state">
-            {fileUrl ? 'File available' : isDemo ? 'Record preview' : 'File unavailable'}
+            {fileUrl ? 'File available' : 'File unavailable'}
           </span>
         </span>
 
@@ -233,7 +245,7 @@ function DocumentRow({ record, isDemo }) {
           </p>
         )}
 
-        <p className="dp-description">{record.description}</p>
+        {preview && <FilePreview file={preview} title={record.title} onClose={() => setPreview(null)} />}
 
         <dl className="dp-facts">
           <div>
@@ -271,28 +283,23 @@ function DocumentRow({ record, isDemo }) {
 
         <div className="dp-record-actions">
           <div className="dp-button-group">
-            {fileUrl ? (
-              <a
-                className="dp-button dp-button--secondary"
-                href={fileUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
+            {fileUrl && (
+              <button type="button" className="dp-button dp-button--secondary"
+                disabled={downloading} onClick={() => loadFile(true)}>
                 Open file
-                <ArrowUpRightIcon size={17} aria-hidden="true" />
-              </a>
-            ) : null}
+              </button>
+            )}
 
             <button
               type="button"
               className="dp-button"
               disabled={!fileUrl || downloading}
               aria-busy={downloading}
-              onClick={downloadFile}
+              onClick={() => loadFile(false)}
             >
               <DownloadSimpleIcon size={17} aria-hidden="true" />
               {downloading
-                ? 'Downloading…'
+                ? 'Loading…'
                 : fileUrl
                   ? 'Download'
                   : 'File unavailable'}
@@ -307,9 +314,8 @@ function DocumentRow({ record, isDemo }) {
 
         {!fileUrl && (
           <p className="dp-file-help">
-            {isDemo
-              ? 'This preview contains record details only. No sample file is attached.'
-              : 'This file is currently unavailable. Contact our team if you need a copy.'}
+            This file is currently unavailable. Contact our team if you need a copy.
+
           </p>
         )}
 
@@ -323,13 +329,24 @@ function DocumentRow({ record, isDemo }) {
   )
 }
 
-export default function DocumentsPage({
-  data,
-  loading = false,
-  error = '',
-  onRetry,
-}) {
-  const [previewData] = useState(createDocumentsPreviewData)
+export default function DocumentsPage() {
+  const [archive, setArchive] = useState(null)
+  const [error, setError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const loading = !archive && !error
+  function onRetry() {
+    setError(false)
+    setAttempt(value => value + 1)
+  }
+  useEffect(() => {
+    let active = true
+    portalRequest('/customer/documents/').then(data => {
+      if (!active) return
+      setArchive({ documents: data.documents.filter(row => row.visibility === 'customer').map(archiveRow) })
+    }).catch(() => { if (active) setError(true) })
+    return () => { active = false }
+  }, [attempt])
+
   const { theme = 'light' } = useOutletContext() ?? {}
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('all')
@@ -339,15 +356,7 @@ export default function DocumentsPage({
   const [sort, setSort] = useState('newest')
   const [includePrevious, setIncludePrevious] = useState(false)
 
-  // Undefined uses the demo. Explicit null represents disconnected data.
-  const archive = data === undefined ? previewData : data
-  const ready = !loading && !error && Boolean(archive)
-
-  // Display filtering is not an authorization boundary.
-  // The backend must scope both records and file access to the customer.
-  const documents = ready
-    ? archive.documents.filter(record => record.visibility === 'customer')
-    : []
+  const documents = archive?.documents ?? []
 
   const currentDocuments = documents.filter(
     record => includePrevious || !record.previous_version,
@@ -376,7 +385,7 @@ export default function DocumentsPage({
         record.equipment,
         record.asset_number,
         record.reference,
-        record.description,
+        record.source_status,
         ...record.site_names,
       ].join(' ').toLowerCase()
 
@@ -437,14 +446,6 @@ export default function DocumentsPage({
             </a>
           </div>
 
-          {archive?.is_demo && (
-            <p className="dp-preview">
-              <strong>Frontend preview.</strong> Records come from the existing
-              demo pages. Files become available when published documents
-              are connected.
-            </p>
-          )}
-
           {loading ? (
             <section className="dp-loading" aria-busy="true" aria-label="Loading documents">
               <p role="status">Loading your document archive…</p>
@@ -457,18 +458,10 @@ export default function DocumentsPage({
               <FolderOpenIcon size={36} aria-hidden="true" />
               <h2>Documents could not be loaded</h2>
               <p>Please try again or contact our team if the problem continues.</p>
-              {onRetry && (
-                <button type="button" className="dp-button" onClick={onRetry}>
-                  Try again
-                </button>
-              )}
+              <button type="button" className="dp-button" onClick={onRetry}>Try again</button>
+
             </section>
-          ) : !archive ? (
-            <section className="dp-empty">
-              <FolderOpenIcon size={36} aria-hidden="true" />
-              <h2>Document data is not connected</h2>
-              <p>Your published records will appear here when connected.</p>
-            </section>
+
           ) : (
             <>
               <section className="dp-overview" aria-label="Document archive overview">
@@ -600,8 +593,8 @@ export default function DocumentsPage({
                       />
 
                       <p className="dp-date-help">
-                        Dates follow the label on each record: sent, issued,
-                        inspected, service completed or contract starts.
+                        Dates show publication, upload, contract start or the first day of the summary month.
+
                         Records without dates are excluded when a date range is selected.
                       </p>
                     </div>
@@ -659,7 +652,6 @@ export default function DocumentsPage({
                       <DocumentRow
                         key={record.id}
                         record={record}
-                        isDemo={archive.is_demo}
                       />
                     ))}
                   </div>
@@ -668,8 +660,8 @@ export default function DocumentsPage({
                 <div className="dp-library-footer">
                   <FileTextIcon size={18} aria-hidden="true" />
                   <p>
-                    Open a record to see its details and file options.
-                    Approval and payment actions are available on their related pages.
+                    Open a record for its details. Use the related page to review the service or billing history.
+
                   </p>
                 </div>
               </section>

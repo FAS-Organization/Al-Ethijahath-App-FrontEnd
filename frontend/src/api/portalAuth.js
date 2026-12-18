@@ -110,14 +110,31 @@ export async function logout() {
   clear()
 }
 
-export async function downloadDocument(item) {
+export async function documentBlob(item) {
   const match = /^\/api\/v1(\/customer\/(?:files\/(?:pdf|contract|attachment|monthly)\/\d+|billing\/statement)\/)$/.exec(item.url || item.file_url)
   if (!match) throw new Error('Unknown document URL')
   const blob = await portalRequest(match[1], { asBlob: true })
+  if (!blob.size) throw new Error('The file is empty. Please contact our team.')
+  if (!match[1].includes('/attachment/')) {
+    if (await blob.slice(0, 5).text() !== '%PDF-') throw new Error('Invalid PDF. Please contact our team.')
+    return blob.slice(0, blob.size, 'application/pdf')
+  }
+  return blob
+}
+
+export async function downloadDocument(item) {
+  const blob = await documentBlob(item)
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = item.title || (item.document_number || 'Service') + '.pdf'
+  const extensions = {
+    'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png',
+    'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'text/plain': 'txt',
+  }
+  const ext = extensions[blob.type] || 'bin'
+  const stem = (item.filename || item.document_number || item.title || 'Service')
+    .replace(/[\\/:*?"<>|]/g, '-').replace(/\.(pdf|png|jpe?g|gif|webp|mp4|txt)$/i, '')
+  link.download = stem + '.' + ext
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
