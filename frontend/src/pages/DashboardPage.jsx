@@ -357,6 +357,7 @@ export default function DashboardPage() {
     return () => { active = false }
   }, [])
   return <Dashboard data={data} loading={!data && !error} error={error}
+    onReviewQuotation={item => navigate('/quotations?' + new URLSearchParams({ number: item.id, service: item.job }))}
     onReschedule={item => navigate('/maintenance?reschedule=' + item.id)}
     onOpenEquipment={item => navigate('/equipment?equipment=' + item.id)} />
 }
@@ -535,7 +536,9 @@ function Dashboard({
                   <ul>{data.pending_actions.map(action => (
                     <li key={action.kind + ':' + action.id}>{action.reference} · {action.kind === 'reschedule'
                     ? <Link to={'/maintenance?request=' + action.id}>{action.instruction}</Link>
-                    : action.instruction}</li>
+                    : action.kind === 'quotation' || action.kind === 'inspectionreport'
+                      ? <Link to={'/quotations?' + (action.kind === 'quotation' ? 'quotation=' : 'inspection=') + action.id}>{action.instruction}</Link>
+                      : action.instruction}</li>
                   ))}</ul>
                 </details>
               )}
@@ -867,7 +870,7 @@ function Dashboard({
                       <Status tone="warning">Action required</Status>
                       <h3>{item.title}</h3>
                       <p className="ed-muted">
-                        {item.equipment} · {item.job}
+                        Service {item.job}
                       </p>
 
                       <strong className="ed-quotation-price">

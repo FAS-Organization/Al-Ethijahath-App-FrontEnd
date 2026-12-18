@@ -89,7 +89,9 @@ function NotificationCard({ item, onRead, now }) {
         <div className="np-title-line">
           <h3>
             <Link
-              to={item.destination_path}
+              to={item.category === 'quotations' && item.reference
+                ? '/quotations?number=' + encodeURIComponent(item.reference)
+                : item.destination_path}
               onClick={() => onRead(item.id, true)}
             >
               {item.title}
@@ -287,7 +289,9 @@ export default function NotificationsPage() {
               <ul>{actions.map(action => (
                 <li key={action.kind + ':' + action.id}>{action.reference} · {action.kind === 'reschedule'
                     ? <Link to={'/maintenance?request=' + action.id}>{action.instruction}</Link>
-                    : action.instruction}</li>
+                    : action.kind === 'quotation' || action.kind === 'inspectionreport'
+                      ? <Link to={'/quotations?' + (action.kind === 'quotation' ? 'quotation=' : 'inspection=') + action.id}>{action.instruction}</Link>
+                      : action.instruction}</li>
               ))}</ul>
             </details>
           )}

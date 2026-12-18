@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useOutletContext } from 'react-router-dom'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
+
 import {
-  ArrowCounterClockwiseIcon,
+
   ArrowUpRightIcon,
   CheckCircleIcon,
   ClockIcon,
@@ -12,10 +13,10 @@ import {
 } from '@phosphor-icons/react'
 import DateRangeFilter from '../components/DateRangeFilter'
 import { inDateRange } from '../utils/dateRange'
-import { createDemoQuotations } from '../data/quotationsPreviewData'
-import { INSPECTIONS_PREVIEW_DATA } from '../data/inspectionsPreviewData'
-import './QuotationsPage.css'
+import { CustomerFeed } from '../api/customerFeed'
+import { portalRequest, downloadServiceDocument } from '../api/portalAuth'
 
+import './QuotationsPage.css'
 
 const STATUS_LABELS = {
   sent: 'Awaiting approval',
@@ -93,17 +94,15 @@ function getLatestQuotations(quotations) {
   )
 }
 
-/*
- * Fictional frontend preview records.
- *
- * Quotation fields follow the current model.
- * Nested equipment/site/report labels are a frontend display structure,
- * not a claim about an existing API response.
- *
- * Dates are relative to when the preview opens, so the demo always has
- * an actionable quotation as well as historical examples.
- */
+const endpoint = '/customer/quotations/'
 
+function requestEmail({ quotationId, version }) {
+  return portalRequest(endpoint + quotationId + '/email/', { body: { version } })
+}
+
+function download(row) {
+  return downloadServiceDocument({ url: row.pdf_url, title: row.number + '-v' + row.version + '.pdf' })
+}
 
 function StatusBadge({ status }) {
   return (
@@ -128,7 +127,6 @@ function DetailField({ label, children }) {
   )
 }
 
-
 function QuotationDialog({
   quotation,
   versions,
@@ -141,11 +139,11 @@ function QuotationDialog({
   onEmailQuotation,
 }) {
   const dialogRef = useRef(null)
-  const emailBusyRef = useRef(false)
-  const [preparingEmail, setPreparingEmail] = useState(false)
+  const busyRef = useRef(false)
+  const [busy, setBusy] = useState(false)
 
   function closeDialog() {
-    if (emailBusyRef.current) return
+    if (busyRef.current) return
     onClose()
   }
   const [mode, setMode] = useState('review')
@@ -154,6 +152,12 @@ function QuotationDialog({
   const [reason, setReason] = useState('')
   const [feedback, setFeedback] = useState('')
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (error || feedback) {
+      dialogRef.current?.querySelector('[role="alert"], .qt-feedback p')?.scrollIntoView({ block: 'center' })
+    }
+  }, [error, feedback])
 
   const status = getStatus(quotation, now)
   const latestVersion = versions[0]
@@ -181,7 +185,7 @@ function QuotationDialog({
       }
     }
   }, [])
-    const confirmationHeadingRef = useRef(null)
+  const confirmationHeadingRef = useRef(null)
 
   useEffect(() => {
     if (mode === 'review') return
@@ -215,7 +219,7 @@ function QuotationDialog({
   async function submitDecision(event) {
     event.preventDefault()
 
-    if (emailBusyRef.current) return
+    if (busyRef.current) return
 
     setError('')
     setFeedback('')
@@ -231,29 +235,9 @@ function QuotationDialog({
     }
 
     if (mode === 'accept' && acceptanceMethod === 'email') {
-      // Backend integration:
-      // onEmailQuotation receives the exact quotation ID and version.
-      // Django must resolve the registered recipient, validate access
-      // and validity, attach this version's PDF, and queue the email.
-      // Resolve with { status: 'queued' } only after the request is saved.
-      // Reject on failure. Requesting an email never approves a quotation.
 
-      if (!onEmailQuotation) {
-        setFeedback(
-          'Preview only — no email was sent. ' +
-          'In the connected application, you will receive this quotation ' +
-          'and its PDF at your registered company email address. ' +
-          'Reply with your acceptance and add your purchasing contact ' +
-          'or authorized approver in CC. Sales will verify your reply. ' +
-          'This quotation remains awaiting approval.',
-        )
-
-        setMode('review')
-        return
-      }
-
-      emailBusyRef.current = true
-      setPreparingEmail(true)
+      busyRef.current = true
+      setBusy(true)
 
       try {
         const result = await onEmailQuotation({
@@ -267,13 +251,11 @@ function QuotationDialog({
           )
         }
 
-        setFeedback(
-          'Your quotation email has been queued for delivery to your ' +
-          'registered company email address, with the quotation PDF attached. ' +
-          'Once it arrives, reply with your acceptance and add your ' +
-          'purchasing contact or authorized approver in CC. ' +
-          'Sales will verify your reply before marking this quotation Approved.',
-        )
+        setFeedback(result.already_sent
+          ? 'This version has already been emailed. Sales will verify your reply before approval.'
+          : 'Your quotation and PDF have been queued for delivery to your registered email address. ' +
+            'Reply with your acceptance and copy your purchasing contact or authorized approver. ' +
+            'Sales will verify your reply before approval.')
 
         setMode('review')
       } catch (error) {
@@ -283,8 +265,8 @@ function QuotationDialog({
             : 'Could not request the quotation email. Please try again.',
         )
       } finally {
-        emailBusyRef.current = false
-        setPreparingEmail(false)
+        busyRef.current = false
+        setBusy(false)
       }
 
       return
@@ -302,24 +284,29 @@ function QuotationDialog({
         setError('Select a non-empty PDF, JPG, PNG or WebP file.')
         return
       }
+      const limit = /\.pdf$/i.test(purchaseOrder.name) ? 15 : 10
+      if (purchaseOrder.size > limit * 1024 * 1024) {
+        setError('The maximum size for this file is ' + limit + ' MB.')
+        return
+      }
     }
 
-    const result = onDecision(
-      quotation.id,
-      mode === 'accept' ? 'approved' : 'rejected',
-      reason.trim(),
-      mode === 'accept' ? purchaseOrder : null,
-    )
-
-    if (!result.ok) {
-      setError(result.message)
-      return
+    busyRef.current = true
+    setBusy(true)
+    try {
+      const accepted = mode === 'accept'
+      await onDecision(quotation, accepted ? 'approved' : 'rejected', reason.trim(), accepted ? purchaseOrder : null)
+      setMode('review')
+      setReason('')
+      setPurchaseOrder(null)
+      setFeedback(accepted ? 'Quotation approved. Purchase order received.' : 'Quotation rejected.')
+    } catch (problem) {
+      setError(problem.message || 'Unable to confirm the decision. Refresh to check its status.')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
     }
 
-    setMode('review')
-    setReason('')
-    setPurchaseOrder(null)
-    setFeedback(result.message)
   }
 
   function openRelated(callback, value) {
@@ -350,7 +337,7 @@ function QuotationDialog({
           type="button"
           className="qt-icon-button"
           onClick={closeDialog}
-          disabled={preparingEmail}
+          disabled={busy}
           aria-label="Close quotation"
           autoFocus
         >
@@ -360,8 +347,8 @@ function QuotationDialog({
 
       <div
         className="qt-dialog-body"
-        inert={preparingEmail}
-        aria-busy={preparingEmail}
+        inert={busy}
+        aria-busy={busy}
       >
         <div className="qt-dialog-status">
           <StatusBadge status={status} />
@@ -430,11 +417,6 @@ function QuotationDialog({
             <ArrowUpRightIcon size={16} aria-hidden="true" />
           </button>
 
-          {!onOpenService ? (
-            <p className="qt-helper">
-              Service navigation will be enabled when that page is connected.
-            </p>
-          ) : null}
         </section>
 
         <section className="qt-detail-section">
@@ -490,13 +472,7 @@ function QuotationDialog({
               linked service job for work updates.
             </div>
           ) : null}
-          {status === 'approved' && quotation.purchase_order && (
-            <p>
-              <strong>Purchase order:</strong> {quotation.purchase_order.name}
-              <br />
-              <small>Selected in this preview. Refreshing clears the file.</small>
-            </p>
-          )}
+
           {status === 'rejected' ? (
             <div className="qt-notice">
               <strong>Rejection reason</strong>
@@ -534,20 +510,16 @@ function QuotationDialog({
               <p>
                 {quotation.pdf_url
                   ? 'Published PDF for this exact quotation version.'
-                  : 'No sample PDF is attached to this preview record.'}
+                  : 'No PDF has been published for this version.'}
               </p>
             </div>
 
             {quotation.pdf_url ? (
-              <a
-                className="qt-button qt-button--secondary"
-                href={quotation.pdf_url}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
+              <button type="button" className="qt-button qt-button--secondary" onClick={() => download(quotation)}>
                 <DownloadSimpleIcon size={17} aria-hidden="true" />
-                Open PDF
-              </a>
+                Download PDF
+              </button>
+
             ) : (
               <button
                 type="button"
@@ -579,10 +551,6 @@ function QuotationDialog({
             </button>
           </div>
 
-          <p className="qt-helper">
-            Only customer-published documents should be linked when the
-            backend is connected.
-          </p>
         </section>
 
         <section className="qt-detail-section">
@@ -673,6 +641,7 @@ function QuotationDialog({
                     type="radio"
                     name="quotation-acceptance-method"
                     value="email"
+                    disabled={!quotation.pdf_url}
                     checked={acceptanceMethod === 'email'}
                     onChange={() => {
                       setAcceptanceMethod('email')
@@ -680,13 +649,13 @@ function QuotationDialog({
                       setError('')
                     }}
                   />
-                  Confirm by email
+                  Confirm by email{!quotation.pdf_url && ' (requires a published PDF)'}
                 </label>
 
                 {acceptanceMethod === 'po' && (
                   <label className="qt-po-upload">
                     <strong>Purchase order file</strong>
-                    <span>Choose a PDF, JPG, PNG or WebP image.</span>
+                    <span>Choose a PDF up to 15 MB or a JPG, PNG or WebP image up to 10 MB.</span>
                     <input
                       type="file"
                       accept=".pdf,.jpg,.jpeg,.png,.webp"
@@ -721,12 +690,6 @@ function QuotationDialog({
                       verifies your reply.
                     </p>
 
-                    {!onEmailQuotation && (
-                      <p className="qt-helper">
-                        Preview only — this button simulates the request.
-                        No email will be sent.
-                      </p>
-                    )}
                   </div>
                 )}
               </fieldset>
@@ -736,7 +699,7 @@ function QuotationDialog({
                 <span>Reason for rejection (optional)</span>
 
                 <textarea
-                  value={reason}
+                  maxLength={2000} value={reason}
                   onChange={event => setReason(event.target.value)}
                   rows={3}
                   placeholder="Tell us why you are rejecting this quotation."
@@ -747,18 +710,18 @@ function QuotationDialog({
             <p className="qt-helper">
               {mode === 'accept' && acceptanceMethod === 'email'
                 ? 'Requesting an email does not record your acceptance.'
-                : 'Preview only. This decision changes the demo on this page.'}
+                : 'Confirming records your decision for this version. You cannot undo it here.'}
             </p>
 
             <div className="qt-button-row">
               <button
                 type="submit"
                 className="qt-button"
-                disabled={preparingEmail}
-                aria-busy={preparingEmail}
+                disabled={busy}
+                aria-busy={busy}
               >
-                {preparingEmail
-                  ? 'Requesting quotation email…'
+                {busy
+                  ? 'Submitting…'
                   : mode === 'reject'
                     ? 'Confirm rejection'
                     : acceptanceMethod === 'email'
@@ -783,9 +746,9 @@ function QuotationDialog({
 
       <div className="qt-dialog-footer">
         <span role="status" aria-live="polite">
-          {preparingEmail
-            ? 'Requesting quotation email…'
-            : 'Demo quotation · No payment is collected here'}
+          {busy
+            ? 'Submitting…'
+            : 'No payment is collected here'}
         </span>
 
         <div className="qt-button-row">
@@ -813,7 +776,7 @@ function QuotationDialog({
               type="button"
               className="qt-button qt-button--secondary"
               onClick={closeDialog}
-          disabled={preparingEmail}
+          disabled={busy}
             >
               Close
             </button>
@@ -824,16 +787,25 @@ function QuotationDialog({
   )
 }
 
+function openInspection(quote) {
+  const details = document.getElementById('inspection-' + quote.inspection_report_id)
+  if (!details) return
+  details.open = true
+  requestAnimationFrame(() => {
+    details.querySelector('summary')?.focus({ preventScroll: true })
+    details.scrollIntoView({ block: 'center' })
+  })
+}
 
-
-
-export default function QuotationsPage({
-  onOpenService,
-  onOpenInspection,
-  onEmailQuotation,
-}) {
+export default function QuotationsPage() {
   const navigate = useNavigate()
-  const [quotations, setQuotations] = useState(createDemoQuotations)
+  const [params] = useSearchParams()
+  const feed = useContext(CustomerFeed)
+  const [records, setRecords] = useState(null)
+  const [failed, setFailed] = useState(false)
+  const quotations = records?.quotations ?? []
+  const inspections = records?.inspections ?? []
+
   const [now, setNow] = useState(() => Date.now())
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -841,6 +813,33 @@ export default function QuotationsPage({
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [selectedId, setSelectedId] = useState(null)
+  const [missing, setMissing] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    portalRequest(endpoint).then(data => {
+      if (!active) return
+      setRecords(data)
+      setSelectedId(null)
+      setFailed(false)
+      setMissing(false)
+      const id = params.get('quotation')
+      const number = params.get('number')
+      const service = params.get('service')
+      if (id || number) {
+        const candidates = service ? getLatestQuotations(data.quotations) : data.quotations
+        const matches = candidates.filter(q => id ? String(q.id) === id :
+          q.number === number && (!service || q.job_equipment.reference === service))
+        if (matches.length === 1) setSelectedId(matches[0].id)
+        else setMissing(true)
+      }
+      const reportId = params.get('inspection')
+      if (reportId) requestAnimationFrame(() => {
+        if (active) openInspection({ inspection_report_id: reportId })
+      })
+    }).catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [params])
 
   const { theme = 'light' } = useOutletContext() ?? {}
 
@@ -870,10 +869,11 @@ export default function QuotationsPage({
     quotation => getStatus(quotation, now) === 'sent',
   )
 
-  const awaitingTotal = awaitingApproval.reduce(
-    (total, quotation) => total + Number(quotation.total),
-    0,
-  )
+  const totals = new Map()
+  for (const quote of awaitingApproval) {
+    totals.set(quote.currency, (totals.get(quote.currency) || 0) + Number(quote.total))
+  }
+  const awaitingTotal = Array.from(totals, ([currency, value]) => formatMoney(value, currency)).join(' + ')
 
   const normalizedSearch = search.trim().toLowerCase()
 
@@ -922,78 +922,38 @@ export default function QuotationsPage({
     setDateTo('')
   }
 
-  function resetPreview() {
-    setSelectedId(null)
-    setQuotations(createDemoQuotations())
-    setNow(Date.now())
-    clearFilters()
+  async function decideQuotation(quote, decision, reason, file) {
+    const body = new FormData()
+    body.set('version', String(quote.version))
+    body.set('decision', decision)
+    if (file) body.set('purchase_order', file)
+    if (decision === 'rejected') body.set('reason', reason)
+    let saved
+    try {
+      saved = await portalRequest(endpoint + quote.id + '/decision/', { body })
+      if (saved?.id !== quote.id || saved.version !== quote.version || saved.status !== decision) {
+        throw new Error('Could not confirm the decision. Refresh before trying again.')
+      }
+    } catch (problem) {
+      // Another user or a new revision may have closed this version.
+      try { setRecords(await portalRequest(endpoint)) } catch { setFailed(true) }
+      feed.refresh()
+      throw problem
+    }
+    setRecords(current => ({
+      ...current,
+      quotations: current.quotations.map(row => row.id === quote.id
+        ? { ...row, ...saved, rejection_reason: decision === 'rejected' ? reason : '' }
+        : row),
+    }))
+    feed.refresh()
   }
 
-  function decideQuotation(id, decision, rejectionReason, purchaseOrder = null) {
-    const decisionTime = Date.now()
-    const quotation = quotations.find(item => item.id === id)
-
-    const latest = quotation
-      ? getLatestQuotations(quotations).find(
-          item => item.job_equipment.id === quotation.job_equipment.id,
-        )
-      : null
-
-    setNow(decisionTime)
-
-    if (
-      !quotation ||
-      latest?.id !== id ||
-      getStatus(quotation, decisionTime) !== 'sent' ||
-      !quotation.expires_at
-    ) {
-      return {
-        ok: false,
-        message:
-          'This version is no longer available for a decision. ' +
-          'Review its current status or contact our team.',
-      }
-    }
-
-    if (!['approved', 'rejected'].includes(decision)) {
-      return {
-        ok: false,
-        message: 'The decision could not be recorded. Please try again.',
-      }
-    }
-    if (decision === 'approved' && !purchaseOrder) {
-      return {
-        ok: false,
-        message: 'A purchase order is required for this acceptance method.',
-      }
-    }
-    setQuotations(items =>
-      items.map(item =>
-        item.id === id
-          ? {
-              ...item,
-              status: decision,
-              purchase_order: purchaseOrder,
-              decided_at: new Date(decisionTime).toISOString(),
-              rejection_reason:
-                decision === 'rejected' ? rejectionReason : '',
-            }
-          : item,
-      ),
-    )
-
-    return {
-      ok: true,
-      message:
-        decision === 'approved'
-          ? 'Demo acceptance recorded. This quotation version is now locked.'
-          : 'Demo rejection recorded. The quotation status has been updated.',
-    }
-  }
+  if (failed) return <p className="qt-notice" role="alert">Could not load quotations. Refresh to check the latest status.</p>
+  if (!records) return <p className="qt-notice" role="status">Loading inspections and quotations…</p>
 
   return (
     <div className="qt-page" data-theme={theme}>
-
 
       <main className="qt-main" id="qt-main" tabIndex={-1}>
         <div className="qt-content">
@@ -1014,22 +974,7 @@ export default function QuotationsPage({
             </a>
           </div>
 
-          <div className="qt-preview">
-            <p>
-              <strong>Frontend preview.</strong> Fictional quotations,
-              relative sample dates and local decisions. Refreshing resets
-              your changes.
-            </p>
-
-            <button
-              type="button"
-              className="qt-text-button"
-              onClick={resetPreview}
-            >
-              <ArrowCounterClockwiseIcon size={17} aria-hidden="true" />
-              Reset preview
-            </button>
-          </div>
+          {missing && <p role="status" className="qt-notice">This quotation is unavailable. Review your records below.</p>}
 
           <section className="qt-attention" aria-labelledby="qt-attention-title">
             <div className="qt-attention-icon">
@@ -1059,7 +1004,7 @@ export default function QuotationsPage({
             {awaitingApproval.length ? (
               <div className="qt-attention-total">
                 <span>Awaiting approval · quoted total</span>
-                <strong>{formatMoney(awaitingTotal)}</strong>
+                <strong>{awaitingTotal}</strong>
                 <small>This is not an outstanding invoice balance.</small>
               </div>
             ) : null}
@@ -1077,7 +1022,8 @@ export default function QuotationsPage({
             </div>
 
             <div className="qt-inspection-list">
-              {INSPECTIONS_PREVIEW_DATA.map(report => {
+              {!inspections.length && <p>No inspection reports available.</p>}
+              {inspections.map(report => {
                 const relatedQuote = currentQuotations.find(
                   quote => quote.inspection_report_id === report.id,
                 )
@@ -1091,7 +1037,7 @@ export default function QuotationsPage({
                 return (
                   <details
                     className="qt-inspection"
-                    id={report.id}
+                    id={'inspection-' + report.id}
                     key={report.id}
                   >
                     <summary>
@@ -1133,8 +1079,8 @@ export default function QuotationsPage({
 
                       {report.findings.length > 0 ? (
                         <ul>
-                          {report.findings.map(finding => (
-                            <li key={finding.component}>
+                          {report.findings.map((finding, index) => (
+                            <li key={index}>
                               <strong>{finding.component}</strong>
                               {' · '}{finding.condition}
                               {' · Proposed action: '}{finding.proposed_action}
@@ -1144,14 +1090,18 @@ export default function QuotationsPage({
                         </ul>
                       ) : (
                         <p className="qt-helper">
-                          No individual findings recorded in this preview.
+                          No individual findings recorded.
                         </p>
                       )}
 
+                      {report.pdf_url && (
+                        <button type="button" className="qt-text-button" onClick={() => download(report)}>
+                          Download inspection PDF
+                        </button>
+                      )}
                       {report.status === 'pending_approval' && (
                         <p className="qt-notice">
-                          This report is awaiting the customer’s signature.
-                          Signature capture is pending backend integration.
+                          Sign this report on site or return the signed PDF by email for verification.
                         </p>
                       )}
 
@@ -1426,39 +1376,10 @@ export default function QuotationsPage({
             onClose={() => setSelectedId(null)}
             onSelectVersion={setSelectedId}
             onDecision={decideQuotation}
-            onEmailQuotation={onEmailQuotation}
-            onOpenService={
-              onOpenService ||
-              (() => {
-                navigate(
-                  `/services?service=${encodeURIComponent(
-                    selectedQuotation.job_equipment.reference,
-                  )}`,
-                )
-              })
-            }
-            onOpenInspection={
-              onOpenInspection ||
-              (INSPECTIONS_PREVIEW_DATA.some(
-                report => report.id === selectedQuotation.inspection_report_id,
-              )
-                ? quote => {
-                    requestAnimationFrame(() => {
-                      const details = document.getElementById(
-                        quote.inspection_report_id,
-                      )
+            onEmailQuotation={requestEmail}
+            onOpenService={() => navigate('/services?service=' + encodeURIComponent(selectedQuotation.job_equipment.reference))}
+            onOpenInspection={inspections.some(r => r.id === selectedQuotation.inspection_report_id) ? openInspection : undefined}
 
-                      if (!details) return
-
-                      details.open = true
-                      details.querySelector('summary')?.focus({
-                        preventScroll: true,
-                      })
-                      details.scrollIntoView({ block: 'center' })
-                    })
-                  }
-                : undefined)
-            }
           />
         ) : null}
       </main>

@@ -357,7 +357,7 @@ function PendingAction({ action, machine, onOpenApproval }) {
         {action.detail && <p>{action.detail}</p>}
       </div>
 
-      {onOpenApproval && (
+      {action.type === 'quotation' && onOpenApproval && (
         <button
           className="sv-action sv-action--solid"
           type="button"
@@ -971,6 +971,7 @@ export default function ServicesPage({ serviceOnly = false }) {
   const navigate = useNavigate()
   const records = useServiceRecords(serviceOnly ? 'request' : 'services')
   return <ServiceList {...records} serviceOnly={serviceOnly}
+    onOpenApproval={serviceOnly ? undefined : action => navigate('/quotations?quotation=' + action.id)}
     onRequestReschedule={serviceOnly ? undefined : (_, visit) => navigate('/maintenance?reschedule=' + visit.id)}
     onRequestService={submitServiceRequest} onOpenDocument={downloadServiceDocument} />
 }
