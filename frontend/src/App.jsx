@@ -1,3 +1,4 @@
+import { CustomerFeedProvider } from './api/customerFeed'
 import * as auth from './api/portalAuth'
 
 import {
@@ -14,11 +15,6 @@ import ErrorPage, { ErrorPreviewPage } from './components/ErrorPage'
 import CustomerPortalLayout from './components/CustomerPortalLayout'
 
 import NotificationsPage from './pages/NotificationsPage'
-import {
-  createNotificationsPreviewData,
-  NotificationsPreviewContext,
-} from './data/notificationsPreviewData'
-
 import SignupPage from './pages/SignupPage'
 import DashboardPage from './pages/DashboardPage'
 import EquipmentPage from './pages/EquipmentPage'
@@ -132,24 +128,11 @@ function AppRoutes() {
 
 export default function App() {
   const user = useSyncExternalStore(auth.subscribe, auth.currentUser)
-  return <Portal key={user?.email || "signed-out"} />
-}
-
-function Portal() {
-  const [notificationData, setNotificationData] = useState(
-    createNotificationsPreviewData,
-  )
-
   return (
-    <NotificationsPreviewContext.Provider
-      value={{
-        data: notificationData,
-        setData: setNotificationData,
-      }}
-    >
-      <BrowserRouter>
+    <BrowserRouter>
+      <CustomerFeedProvider key={user?.email || 'signed-out'} user={user}>
         <AppRoutes />
-      </BrowserRouter>
-    </NotificationsPreviewContext.Provider>
+      </CustomerFeedProvider>
+    </BrowserRouter>
   )
 }

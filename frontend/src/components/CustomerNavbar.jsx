@@ -6,7 +6,7 @@ import {
   UserCircleIcon, HeadsetIcon, SignOutIcon, XIcon,
   WhatsappLogoIcon, EnvelopeSimpleIcon, PhoneCallIcon, ArrowUpRightIcon,
 } from '@phosphor-icons/react'
-import { NotificationsPreviewContext } from '../data/notificationsPreviewData'
+import { CustomerFeed } from '../api/customerFeed'
 import './CustomerNavbar.css'
 
 
@@ -70,11 +70,8 @@ export default function CustomerNavbar({
   const [openedAt, setOpenedAt] = useState(null)
   // Route changes also close the disclosure, including browser Back/Forward.
   const expanded = open && openedAt === location.key
-  const notificationStore = useContext(NotificationsPreviewContext)
-  const badgeCount = notificationStore
-    ? notificationStore.data.items.filter(item => !item.read_at).length
-    : unreadCount
-
+  const feed = useContext(CustomerFeed)
+  const badgeCount = feed ? feed.data?.unread_count : unreadCount
   const count = Number.isFinite(badgeCount) ? Math.max(0, Math.floor(badgeCount)) : 0
 
   useEffect(() => {

@@ -25,8 +25,8 @@ import {
 } from 'recharts'
 
 import { useOutletContext } from 'react-router-dom'
-import { NotificationsPreviewContext } from '../data/notificationsPreviewData'
-import { DASHBOARD_PREVIEW_DATA } from '../data/dashboardPreviewData'
+import { CustomerFeed } from '../api/customerFeed'
+import { portalRequest } from '../api/portalAuth'
 import './DashboardPage.css'
 
 // =========================================================
@@ -40,10 +40,10 @@ import './DashboardPage.css'
 // FORMATTERS AND SMALL COMPONENTS
 // =========================================================
 
-const money = minor =>
+const money = (minor, currency) =>
   new Intl.NumberFormat('en-SA', {
     style: 'currency',
-    currency: 'SAR',
+    currency,
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(minor / 100)
@@ -159,7 +159,7 @@ function AnimatedValue({
 
   const format = number =>
     currency
-      ? money(Math.round(number))
+      ? money(Math.round(number), currency)
       : `${Math.round(number).toLocaleString('en-SA')}${suffix}`
 
   const finalLabel = format(target)
@@ -174,7 +174,7 @@ function AnimatedValue({
 
     const formatFrame = number =>
       currency
-        ? money(Math.round(number))
+        ? money(Math.round(number), currency)
         : `${Math.round(number).toLocaleString('en-SA')}${suffix}`
 
     function showFinal() {
@@ -345,8 +345,33 @@ function ActionButton({ children, onAction, item }) {
 //   instead of calculating account totals from one page.
 // =========================================================
 
-export default function DashboardPage({
-  data = DASHBOARD_PREVIEW_DATA,
+async function downloadDocument(item) {
+  const match = /^\/api\/v1(\/customer\/files\/(?:pdf|contract|attachment|monthly)\/\d+\/)$/.exec(item.url)
+  if (!match) throw new Error('Unknown document URL')
+  const blob = await portalRequest(match[1], { asBlob: true })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = item.title || 'Download'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+}
+
+export default function DashboardPage() {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    portalRequest('/customer/dashboard/').then(result => {
+      if (active) setData(result)
+    }).catch(problem => { if (active) setError(problem.message) })
+    return () => { active = false }
+  }, [])
+  return <Dashboard data={data} loading={!data && !error} error={error} />
+}
+
+function Dashboard({
+  data,
   loading = false,
   error = '',
   onReviewQuotation,
@@ -362,20 +387,23 @@ export default function DashboardPage({
 
   const ready = !loading && !error && Boolean(data)
   useDashboardMotion(dashboardRef, ready, reducedMotion)
-  const demo = data === DASHBOARD_PREVIEW_DATA
 
   const equipment = ready ? data.equipment : []
   const jobs = ready ? data.activeJobs : []
   const appointments = ready ? data.appointments : []
   const quotations = ready ? data.quotations : []
-  const invoices = ready ? data.invoices : []
+  const allInvoices = ready ? data.invoices : []
+  const [chosenCurrency, setCurrency] = useState('')
+  const currencies = [...new Set(allInvoices.map(invoice => invoice.currency))]
+  const currency = currencies.includes(chosenCurrency) ? chosenCurrency : (currencies[0] || data?.currency || 'SAR')
+  const invoices = allInvoices.filter(invoice => invoice.currency === currency)
   const pendingServiceCharges = ready ? (data.pendingServiceCharges ?? []) : []
   const documents = ready ? data.documents : []
-  const notificationStore = useContext(NotificationsPreviewContext)
+  const notificationStore = useContext(CustomerFeed)
 
   const notifications = ready
-    ? notificationStore
-      ? notificationStore.data.items.map(item => ({
+    ? notificationStore?.data
+      ? notificationStore.data.notifications.map(item => ({
           id: item.id,
           title: item.title,
           message: item.message,
@@ -448,7 +476,7 @@ export default function DashboardPage({
     {
       label: 'Outstanding invoice balance',
       value: outstanding,
-      currency: true,
+      currency,
       detail: `${overdueCount} overdue ${
         overdueCount === 1 ? 'invoice' : 'invoices'
       }`,
@@ -489,16 +517,6 @@ export default function DashboardPage({
             )}
           </div>
 
-          {demo && ready && (
-            <p className="ed-demo-notice">
-              <strong>Demo preview · November 2026</strong>
-              <span>
-                Sample records. Approval, rescheduling and history
-                actions will activate when connected.
-              </span>
-            </p>
-          )}
-
           {loading && (
             <div className="ed-state" role="status">
               Loading your dashboard…
@@ -520,6 +538,15 @@ export default function DashboardPage({
           {ready && (
             <>
 
+              {data.pending_actions.length > 0 && (
+                <details className="ed-charge-strip">
+                  <summary>{data.pending_actions.length} outstanding actions</summary>
+                  <ul>{data.pending_actions.map(action => (
+                    <li key={action.kind + ':' + action.id}>{action.reference} · {action.instruction}</li>
+                  ))}</ul>
+                </details>
+              )}
+
               {pendingServiceCharges.length > 0 && (
                 <details className="ed-charge-strip" id="pending-service-charges">
                   <summary>
@@ -528,12 +555,7 @@ export default function DashboardPage({
                     <span>Service charges pending invoice</span>
 
                     <strong>
-                      {money(
-                        pendingServiceCharges.reduce(
-                          (sum, charge) => sum + charge.balanceMinor,
-                          0
-                        )
-                      )}
+                      {pendingServiceCharges.length} pending
                     </strong>
 
                     <ArrowDownIcon
@@ -552,13 +574,18 @@ export default function DashboardPage({
                             {charge.jobReference} · {charge.equipment} · {charge.site}
                           </small>
                         </div>
-                        <strong>{money(charge.balanceMinor)} left to pay</strong>
+                        <strong>{money(charge.balanceMinor, charge.currency)} left to pay</strong>
                       </li>
                     ))}
                   </ul>
                 </details>
               )}
 
+              {currencies.length > 1 && <label>Invoice currency{' '}
+                <select value={currency} onChange={event => setCurrency(event.target.value)}>
+                  {currencies.map(code => <option key={code}>{code}</option>)}
+                </select>
+              </label>}
               {/* SUMMARY CARDS */}
               <section
                 className="ed-metrics"
@@ -723,7 +750,7 @@ export default function DashboardPage({
                     <div
                       className="ed-payment-chart"
                       role="img"
-                      aria-label={`${money(paid)} paid; ${money(outstanding)} outstanding`}
+                      aria-label={`${money(paid, currency)} paid; ${money(outstanding, currency)} outstanding`}
                     >
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart>
@@ -770,11 +797,11 @@ export default function DashboardPage({
                   <dl className="ed-payment-legend">
                     <div>
                       <dt><i className="ed-dot--paid" />Paid</dt>
-                      <dd>{money(paid)}</dd>
+                      <dd>{money(paid, currency)}</dd>
                     </div>
                     <div>
                       <dt><i className="ed-dot--unpaid" />Outstanding</dt>
-                      <dd>{money(outstanding)}</dd>
+                      <dd>{money(outstanding, currency)}</dd>
                     </div>
                   </dl>
 
@@ -851,7 +878,7 @@ export default function DashboardPage({
                       </p>
 
                       <strong className="ed-quotation-price">
-                        {money(item.totalMinor)}
+                        {money(item.totalMinor, item.currency)}
                       </strong>
 
                       <p className="ed-muted">{item.id}</p>
@@ -960,7 +987,7 @@ export default function DashboardPage({
                   description="Your invoice totals, confirmed payments and remaining balances"
                 >
                   <span className="ed-balance-label">
-                    {money(outstanding)} remaining
+                    {money(outstanding, currency)} remaining
                   </span>
                 </SectionHeading>
 
@@ -991,10 +1018,10 @@ export default function DashboardPage({
                               <small>{item.description}</small>
                             </th>
                             <td>{formatDate(item.dueDate)}</td>
-                            <td>{money(item.totalMinor)}</td>
-                            <td>{money(item.paidMinor)}</td>
+                            <td>{money(item.totalMinor, item.currency)}</td>
+                            <td>{money(item.paidMinor, item.currency)}</td>
                             <td className="ed-amount">
-                              {money(item.balanceMinor)}
+                              {money(item.balanceMinor, item.currency)}
                             </td>
                             <td>
                               <Status
@@ -1115,24 +1142,9 @@ export default function DashboardPage({
                           <p className="ed-muted">{item.type} · {item.job}</p>
                           <p className="ed-muted">{formatDate(item.issuedOn)}</p>
 
-                          {item.url && /^(https?:\/\/|\/(?!\/))/.test(item.url) ? (
-                            <a
-                              className="ed-inline-link"
-                              href={item.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              Open PDF
-                              <ArrowUpRightIcon size={16} aria-hidden="true" />
-                              <span className="ed-sr-only">
-                                : {item.title} (opens in a new tab)
-                              </span>
-                            </a>
-                          ) : (
-                            <span className="ed-file-unavailable">
-                              PDF not available in preview
-                            </span>
-                          )}
+                          {item.url ? (
+                            <ActionButton onAction={downloadDocument} item={item}>Download file</ActionButton>
+                          ) : <span className="ed-file-unavailable">File unavailable</span>}
                         </div>
                       </article>
                     ))}

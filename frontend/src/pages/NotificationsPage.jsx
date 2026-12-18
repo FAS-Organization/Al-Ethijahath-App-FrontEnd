@@ -1,7 +1,6 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
 import {
-  ArrowUpRightIcon,
   BellIcon,
   CalendarBlankIcon,
   CheckCircleIcon,
@@ -15,7 +14,7 @@ import {
 
 import DateRangeFilter from '../components/DateRangeFilter'
 import { inDateRange } from '../utils/dateRange'
-import { NotificationsPreviewContext } from '../data/notificationsPreviewData'
+import { CustomerFeed } from '../api/customerFeed'
 import './NotificationsPage.css'
 
 const PAGE_SIZE = 8
@@ -97,7 +96,7 @@ function NotificationCard({ item, onRead, now }) {
             </Link>
           </h3>
 
-          {item.priority === 'high' ? (
+          {item.event_type === 'payment_overdue' && item.requires_action ? (
             <span className="np-badge np-badge--high">Overdue</span>
           ) : item.requires_action ? (
             <span className="np-badge np-badge--action">Action required</span>
@@ -150,7 +149,7 @@ function NotificationCard({ item, onRead, now }) {
 }
 
 export default function NotificationsPage() {
-  const store = useContext(NotificationsPreviewContext)
+  const store = useContext(CustomerFeed)
   const { theme = 'light' } = useOutletContext() ?? {}
   const [filters, setFilters] = useState(INITIAL_FILTERS)
   const [limit, setLimit] = useState(PAGE_SIZE)
@@ -158,7 +157,7 @@ export default function NotificationsPage() {
   const resultsRef = useRef(null)
   const tabsRef = useRef(null)
   const [now, setNow] = useState(Date.now)
-  const hasStore = Boolean(store)
+  const hasStore = Boolean(store?.data)
 
   useLayoutEffect(() => {
     const tabs = tabsRef.current
@@ -186,20 +185,15 @@ export default function NotificationsPage() {
     return () => window.clearInterval(timer)
   }, [])
 
-  if (!store) {
-    return <main><h1>Notification preview is unavailable</h1></main>
+  if (!store?.data) {
+    return <main><h1>Notifications</h1>{store?.error
+      ? <p role="alert">{store.error} <button onClick={store.refresh}>Retry</button></p>
+      : <p role="status">Loading notifications…</p>}</main>
   }
 
-  const { data, setData } = store
-  const { items } = data
+  const { notifications: items, pending_actions: actions } = store.data
   const unread = items.filter(item => !item.read_at).length
   const attention = items.filter(item => item.requires_action).length
-  const overdue = items.filter(item =>
-    item.event_type === 'payment_overdue' && item.requires_action,
-  ).length
-  const approvals = items.filter(item =>
-    ['quotations', 'reports'].includes(item.category) && item.requires_action,
-  ).length
   const sites = [...new Set(items.map(item => item.site).filter(Boolean))].sort()
   const query = filters.query.trim().toLowerCase()
   const invalidRange = Boolean(filters.from && filters.to && filters.from > filters.to)
@@ -245,46 +239,14 @@ export default function NotificationsPage() {
     setLimit(PAGE_SIZE)
   }
 
-  function markRead(id, read) {
-    const stamp = new Date().toISOString()
-
-    setData(current => ({
-      ...current,
-      items: current.items.map(item =>
-        item.id === id
-          ? { ...item, read_at: read ? item.read_at || stamp : null }
-          : item,
-      ),
-    }))
-
-    setAnnouncement(read ? 'Notification marked as read.' : 'Notification marked as unread.')
-
-    if (filters.view === 'unread' || filters.view === 'read') {
-      resultsRef.current?.focus({ preventScroll: true })
+  async function markRead(id, read) {
+    if (await store.mark(id, read)) {
+      setAnnouncement(read ? 'Notification marked as read.' : 'Notification marked as unread.')
     }
   }
 
-  function markAllRead() {
-    const stamp = new Date().toISOString()
-
-    setData(current => ({
-      ...current,
-      items: current.items.map(item =>
-        item.read_at ? item : { ...item, read_at: stamp },
-      ),
-    }))
-
-    setAnnouncement('All notifications marked as read.')
-    resultsRef.current?.focus({ preventScroll: true })
-  }
-
-
-
-  function showPaymentAlerts() {
-    setFilters({ ...INITIAL_FILTERS, view: 'attention', category: 'billing' })
-    setLimit(PAGE_SIZE)
-    resultsRef.current?.focus({ preventScroll: true })
-    resultsRef.current?.scrollIntoView({ block: 'start' })
+  async function markAllRead() {
+    if (await store.mark(null, true)) setAnnouncement('All notifications marked as read.')
   }
 
   const views = [
@@ -318,28 +280,14 @@ export default function NotificationsPage() {
             </div>
           </div>
 
-                    {(overdue > 0 || approvals > 0) && (
-            <div className="np-alert-strip" role="group" aria-label="Outstanding actions">
-              {overdue > 0 && (
-                <button
-                  type="button"
-                  className="np-alert np-alert--critical"
-                  onClick={showPaymentAlerts}
-                >
-                  <LightningIcon size={17} weight="fill" aria-hidden="true" />
-                  {overdue} overdue {overdue === 1 ? 'invoice' : 'invoices'}
-                  <ArrowUpRightIcon size={15} aria-hidden="true" />
-                </button>
-              )}
-
-              {approvals > 0 && (
-                <Link className="np-alert np-alert--approval" to="/quotations">
-                  <FileTextIcon size={17} aria-hidden="true" />
-                  {approvals} awaiting review
-                  <ArrowUpRightIcon size={15} aria-hidden="true" />
-                </Link>
-              )}
-            </div>
+          {store.error && <p role="alert">{store.error} <button onClick={store.refresh}>Retry</button></p>}
+          {actions.length > 0 && (
+            <details className="np-alert-strip">
+              <summary>{actions.length} outstanding {actions.length === 1 ? 'action' : 'actions'}</summary>
+              <ul>{actions.map(action => (
+                <li key={action.kind + ':' + action.id}>{action.reference} · {action.instruction}</li>
+              ))}</ul>
+            </details>
           )}
 
           <section className="np-inbox" aria-labelledby="np-inbox-title">

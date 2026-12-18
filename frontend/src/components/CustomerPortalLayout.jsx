@@ -1,7 +1,7 @@
 import { useContext, useLayoutEffect, useRef } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { BellIcon, LightningIcon } from '@phosphor-icons/react'
-import { NotificationsPreviewContext } from '../data/notificationsPreviewData'
+import { CustomerFeed } from '../api/customerFeed'
 import CustomerNavbar from './CustomerNavbar'
 import PortalChat from './PortalChat'
 import PortalThemeToggle from './PortalThemeToggle'
@@ -33,8 +33,8 @@ export default function CustomerPortalLayout({ theme, onToggleTheme, serviceOnly
       window.removeEventListener('scroll', rememberScroll)
     }
   }, [pathname])
-  const notifications = useContext(NotificationsPreviewContext)?.data
-  const unread = notifications?.items.filter(item => !item.read_at).length ?? 0
+  const notifications = useContext(CustomerFeed)?.data
+  const unread = notifications?.unread_count
 
   return (
     <>
@@ -66,7 +66,7 @@ export default function CustomerPortalLayout({ theme, onToggleTheme, serviceOnly
             className="ed-icon-button"
             inert={serviceOnly}
             to="/notifications"
-            aria-label={`Notifications, ${unread} unread`}
+            aria-label={unread == null ? "Notifications" : `Notifications, ${unread} unread`}
           >
             <BellIcon size={21} aria-hidden="true" />
             {unread > 0 && (

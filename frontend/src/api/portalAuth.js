@@ -21,13 +21,14 @@ function clear() {
   sessionStorage.removeItem(key)
   publish(null)
 }
-async function call(path, {body, access, method = body ? 'POST' : 'GET'} = {}) {
+async function call(path, {body, access, asBlob, method = body ? 'POST' : 'GET'} = {}) {
   const response = await fetch(base + path, {
     method, credentials: 'omit', cache: 'no-store',
     headers: { ...(body && {'Content-Type': 'application/json'}),
       ...(access && {Authorization: 'Bearer ' + access}) },
     ...(body && {body: JSON.stringify(body)}),
   })
+  if (response.ok && asBlob) return response.blob()
   const data = await response.json().catch(() => null)
   if (!response.ok) {
     const error = new Error(data?.message || data?.detail || 'Request failed. Please try again.')
