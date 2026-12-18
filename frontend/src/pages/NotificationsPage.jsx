@@ -91,7 +91,9 @@ function NotificationCard({ item, onRead, now }) {
             <Link
               to={item.category === 'quotations' && item.reference
                 ? '/quotations?number=' + encodeURIComponent(item.reference)
-                : item.destination_path}
+                : item.category === 'billing' && item.reference
+                  ? '/billing?number=' + encodeURIComponent(item.reference)
+                  : item.destination_path}
               onClick={() => onRead(item.id, true)}
             >
               {item.title}
@@ -291,7 +293,9 @@ export default function NotificationsPage() {
                     ? <Link to={'/maintenance?request=' + action.id}>{action.instruction}</Link>
                     : action.kind === 'quotation' || action.kind === 'inspectionreport'
                       ? <Link to={'/quotations?' + (action.kind === 'quotation' ? 'quotation=' : 'inspection=') + action.id}>{action.instruction}</Link>
-                      : action.instruction}</li>
+                      : action.kind === 'invoice'
+                        ? <Link to={'/billing?invoice=' + action.id}>{action.instruction}</Link>
+                        : action.instruction}</li>
               ))}</ul>
             </details>
           )}

@@ -538,7 +538,9 @@ function Dashboard({
                     ? <Link to={'/maintenance?request=' + action.id}>{action.instruction}</Link>
                     : action.kind === 'quotation' || action.kind === 'inspectionreport'
                       ? <Link to={'/quotations?' + (action.kind === 'quotation' ? 'quotation=' : 'inspection=') + action.id}>{action.instruction}</Link>
-                      : action.instruction}</li>
+                      : action.kind === 'invoice'
+                        ? <Link to={'/billing?invoice=' + action.id}>{action.instruction}</Link>
+                        : action.instruction}</li>
                   ))}</ul>
                 </details>
               )}
@@ -570,7 +572,7 @@ function Dashboard({
                             {charge.jobReference} · {charge.equipment} · {charge.site}
                           </small>
                         </div>
-                        <strong>{money(charge.balanceMinor, charge.currency)} left to pay</strong>
+                        <strong>{money(charge.balanceMinor, charge.currency)} pending invoice</strong>
                       </li>
                     ))}
                   </ul>
@@ -1010,12 +1012,15 @@ function Dashboard({
                         {invoices.map(item => (
                           <tr key={item.id}>
                             <th scope="row">
-                              {item.id}
+                              <Link to={'/billing?number=' + encodeURIComponent(item.id)}>{item.id}</Link>
                               <small>{item.description}</small>
                             </th>
                             <td>{formatDate(item.dueDate)}</td>
                             <td>{money(item.totalMinor, item.currency)}</td>
-                            <td>{money(item.paidMinor, item.currency)}</td>
+                            <td>
+                              {money(item.paidMinor, item.currency)}
+                              {item.creditMinor > 0 && <small>Credit {money(item.creditMinor, item.currency)}</small>}
+                            </td>
                             <td className="ed-amount">
                               {money(item.balanceMinor, item.currency)}
                             </td>
@@ -1024,7 +1029,7 @@ function Dashboard({
                                 tone={item.balanceMinor === 0 ? 'success' : 'warning'}
                               >
                                 {item.balanceMinor === 0
-                                  ? 'Paid'
+                                  ? (item.creditMinor > 0 ? 'Settled' : 'Paid')
                                   : item.paidMinor > 0
                                     ? 'Partially paid'
                                     : 'Unpaid'}

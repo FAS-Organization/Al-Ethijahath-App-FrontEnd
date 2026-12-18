@@ -13,61 +13,14 @@ import {
   XIcon,
 } from '@phosphor-icons/react'
 
-import { useOutletContext } from 'react-router-dom'
+import { useOutletContext, useSearchParams } from 'react-router-dom'
 import DateRangeFilter from '../components/DateRangeFilter'
 import useServiceFilterGlide from '../components/useServiceFilterGlide'
 import { inDateRange } from '../utils/dateRange'
-import { INVOICES_PREVIEW_DATA } from '../data/invoicesPreviewData'
+import { portalRequest, downloadServiceDocument } from '../api/portalAuth'
 // Shared page shell, summary cards, tabs, search, dialog and button styles.
 import './ServicesPage.css'
 import './InvoicesPage.css'
-
-// =========================================================
-// FRONTEND DATA CONTRACT
-//
-// data = {
-//   company_name: string,
-//   invoices: [
-//     {
-//       id,
-//       number,                 // e.g. 'RYD-2401' (region prefix)
-//       status,                 // 'issued' | 'void'   (drafts are never sent)
-//       currency,               // 'SAR' | 'AED' | 'QAR', from the region
-//       issue_date, due_date,
-//       description,
-//       subtotal, discount, tax_amount, total,   // decimal strings
-//       amount_paid, balance_due,                // decimal strings, from the server
-//       payment_status,         // 'unpaid' | 'partially_paid' | 'paid' | 'not_payable'
-//       is_overdue,             // computed by the server in the region's time zone
-//       void_reason,
-//
-//       region: { id, name, currency, bank_details, payment_qr_url },
-//       job: { id, job_type, site: { id, name, region: { id, name } } },
-//
-//       is_partial_invoice,     // bills only some machines of the job
-//       covers: [{ reference, label }],
-//       remaining_machines: [{ reference, label }],
-//
-//       bill_to: { name, address, tax_number },  // billing snapshot
-//       lines: [{ id, reference, category, description,
-//                 quantity, unit_price, line_total }],
-//       payments: [{ id, amount, paid_at, method, transaction_reference }],
-//       credit_notes: [{ id, number, issued_at, amount, reason }],
-//       pdf_available,
-//     }
-//   ]
-// }
-//
-// Django mapping: Invoice, InvoiceLine, Payment (posted only),
-// Region (bank details and QR). Credit notes are optional until built.
-//
-// Rules the API must follow:
-// - Only invoices of the signed-in company; never drafts.
-// - Only POSTED payments. Voided entries are not shown.
-// - Money is never mixed across currencies.
-// - Customers cannot pay or edit here. Our team records payments.
-// =========================================================
-
 
 const JOB_TYPES = { amc: 'AMC', service: 'Service', general: 'General' }
 
@@ -88,7 +41,8 @@ const CATEGORIES = {
 
 const TABS = [
   { value: 'open', label: 'Open' },
-  { value: 'paid', label: 'Paid' },
+  { value: 'overdue', label: 'Overdue' },
+  { value: 'paid', label: 'Paid / settled' },
   { value: 'payments', label: 'Payment history' },
   { value: 'all', label: 'All invoices' },
 ]
@@ -130,7 +84,7 @@ function statusInfo(invoice) {
   if (invoice.status === 'void') return { label: 'Void', tone: 'muted' }
 
   if (invoice.payment_status === 'paid') {
-    return { label: 'Paid', tone: 'green' }
+    return { label: toMinor(invoice.amount_credited) ? 'Settled' : 'Paid', tone: 'green' }
   }
 
   if (invoice.payment_status === 'partially_paid') {
@@ -192,7 +146,7 @@ function ActionButton({ children, available, onClick, title }) {
       className="sv-action"
       type="button"
       disabled={!available}
-      title={!available ? title || 'This is not connected yet.' : undefined}
+      title={!available ? title || 'This is unavailable.' : undefined}
       onClick={onClick}
     >
       {children}
@@ -227,17 +181,17 @@ function InvoiceCard({ invoice, onOpen, onDownloadInvoice }) {
   const status = statusInfo(invoice)
   const paid = toMinor(invoice.amount_paid)
   const balance = toMinor(invoice.balance_due)
-  const base = paid + balance
-  const percent = base > 0 ? Math.min(100, Math.round((paid / base) * 100)) : 0
+  const credited = toMinor(invoice.amount_credited)
+  const settled = paid + credited
+  const base = settled + balance
+  const percent = base > 0 ? Math.min(100, Math.round((settled / base) * 100)) : 0
+
   const issued = invoice.status === 'issued'
   const open = isOpen(invoice)
 
-  const meterLabel =
-    invoice.payment_status === 'paid'
-      ? 'Fully paid'
-      : invoice.payment_status === 'partially_paid'
-        ? `${formatMoney(invoice.amount_paid, invoice.currency)} paid · ${formatMoney(invoice.balance_due, invoice.currency)} remaining`
-        : 'Nothing paid yet'
+const meterLabel = credited
+    ? `${formatMoney(invoice.amount_credited, invoice.currency)} credited · ${formatMoney(invoice.balance_due, invoice.currency)} remaining`
+    : open ? (paid ? 'Partially paid' : 'Nothing paid yet') : 'Fully paid'
 
   return (
     <article className={`sv-card iv-card${invoice.is_overdue ? ' iv-card--overdue' : ''}`}>
@@ -303,7 +257,7 @@ function InvoiceCard({ invoice, onOpen, onDownloadInvoice }) {
           <div
             className="iv-meter"
             role="img"
-            aria-label={`${percent}% of this invoice is paid`}
+            aria-label={`${percent}% of this invoice is settled`}
           >
             <span style={{ width: `${percent}%` }} />
           </div>
@@ -339,7 +293,7 @@ function InvoiceCard({ invoice, onOpen, onDownloadInvoice }) {
         {invoice.pdf_available && (
           <ActionButton
             available={Boolean(onDownloadInvoice)}
-            title="PDF download is not connected yet."
+            title="PDF download is unavailable."
             onClick={() => onDownloadInvoice?.(invoice)}
           >
             <DownloadSimpleIcon size={16} aria-hidden="true" />
@@ -363,14 +317,14 @@ function Ledger({ rows, onOpen, onDownloadStatement }) {
         <div>
           <h2>Payment history</h2>
           <p>
-            Every payment our team has confirmed against your invoices.
-            {totals.length > 0 && <> Total received: <strong>{moneyList(totals)}</strong></>}
+            Confirmed payments matching your filters. The statement covers all issued invoices.
+            {totals.length > 0 && <> Total shown: <strong>{moneyList(totals)}</strong></>}
           </p>
         </div>
 
         <ActionButton
           available={Boolean(onDownloadStatement)}
-          title="Statement of account is not connected yet."
+
           onClick={() => onDownloadStatement?.()}
         >
           <DownloadSimpleIcon size={16} aria-hidden="true" />
@@ -435,7 +389,7 @@ function InvoiceDialog({ invoice, focusPay, onDownloadInvoice, onClose }) {
   const open = isOpen(invoice)
   const money = value => formatMoney(value, invoice.currency)
   const credits = invoice.credit_notes || []
-  const creditTotal = credits.reduce((sum, item) => sum + toMinor(item.amount), 0)
+  const creditTotal = toMinor(invoice.amount_credited)
   const { region } = invoice
   const hasPayDetails = Boolean(region?.bank_details || region?.payment_qr_url)
 
@@ -512,7 +466,8 @@ function InvoiceDialog({ invoice, focusPay, onDownloadInvoice, onClose }) {
           <div>
             <dt>Billed to</dt>
             <dd>
-              {invoice.bill_to?.name}
+              {invoice.bill_to?.name || 'Not recorded'}
+              {invoice.bill_to?.address && <small>{invoice.bill_to.address}</small>}
               {invoice.bill_to?.tax_number && (
                 <small>Tax no. {invoice.bill_to.tax_number}</small>
               )}
@@ -530,7 +485,7 @@ function InvoiceDialog({ invoice, focusPay, onDownloadInvoice, onClose }) {
                 {invoice.remaining_machines
                   .map(item => item.reference)
                   .join(', ')}{' '}
-                will be invoiced separately when that work is complete.
+                are outside this invoice.
               </>
             )}
           </p>
@@ -666,17 +621,7 @@ function InvoiceDialog({ invoice, focusPay, onDownloadInvoice, onClose }) {
 
             {hasPayDetails ? (
               <div className="iv-pay-grid">
-                {region.payment_qr_url && (
-                  <figure>
-                    <img
-                      src={region.payment_qr_url}
-                      width="150"
-                      height="150"
-                      alt={`Payment QR code for ${region.name}`}
-                    />
-                    <figcaption>Scan to pay ({region.name})</figcaption>
-                  </figure>
-                )}
+                {region.payment_qr_url && <PaymentQr region={region} />}
 
                 {region.bank_details && (
                   <div>
@@ -696,7 +641,6 @@ function InvoiceDialog({ invoice, focusPay, onDownloadInvoice, onClose }) {
             )}
 
             <ul className="iv-steps-list">
-              <li>To pay in cash, contact our team and we will arrange collection.</li>
               <li>
                 Our team records your payment after confirming it, so it can
                 take a short while to appear here.
@@ -712,7 +656,7 @@ function InvoiceDialog({ invoice, focusPay, onDownloadInvoice, onClose }) {
         {invoice.payment_status === 'paid' && (
           <p className="iv-callout iv-callout--green">
             <CheckCircleIcon size={20} weight="fill" aria-hidden="true" />
-            This invoice is fully paid. Paid invoices are final.
+            {creditTotal ? 'This invoice is settled. No payment is due.' : 'This invoice is fully paid.'}
           </p>
         )}
 
@@ -727,7 +671,7 @@ function InvoiceDialog({ invoice, focusPay, onDownloadInvoice, onClose }) {
       <div className="sv-dialog-footer">
         <ActionButton
           available={invoice.pdf_available && Boolean(onDownloadInvoice)}
-          title="PDF download is not connected yet."
+          title="PDF download is unavailable."
           onClick={() => onDownloadInvoice?.(invoice)}
         >
           <DownloadSimpleIcon size={16} aria-hidden="true" />
@@ -746,20 +690,64 @@ function InvoiceDialog({ invoice, focusPay, onDownloadInvoice, onClose }) {
   )
 }
 
-export default function InvoicesPage({
-  data = INVOICES_PREVIEW_DATA,
-  loading = false,
-  error = '',
-  onDownloadInvoice,
-  onDownloadStatement,
-}) {
+function PaymentQr({ region }) {
+  const [src, setSrc] = useState('')
+  useEffect(() => {
+    let active = true
+    let url
+    portalRequest('/customer/files/payment-qr/' + region.id + '/', { asBlob: true })
+      .then(blob => {
+        if (!active) return
+        url = URL.createObjectURL(blob)
+        setSrc(url)
+      })
+      .catch(() => { if (active) setSrc(null) })
+    return () => {
+      active = false
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [region.id])
+  if (src === null) return <p>Payment QR unavailable. Please contact our team.</p>
+  if (!src) return <p role="status">Loading payment QR…</p>
+  return (
+    <figure>
+      <img src={src} width="150" height="150" onError={() => setSrc(null)}
+        alt={`Payment QR code for ${region.name}`} />
+      <figcaption>Scan to pay ({region.name})</figcaption>
+    </figure>
+  )
+}
+
+function onDownloadInvoice(invoice) {
+  return downloadServiceDocument({ url: invoice.pdf_url, title: invoice.number + '.pdf' })
+}
+
+function onDownloadStatement() {
+  return downloadServiceDocument({ url: '/api/v1/customer/billing/statement/', title: 'Statement.pdf' })
+}
+
+export default function InvoicesPage() {
+  const [params, setParams] = useSearchParams()
+  const id = params.get('invoice')
+  const number = params.get('number')
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(false)
+  const loading = !data && !error
+  useEffect(() => {
+    let active = true
+    portalRequest('/customer/billing/')
+      .then(result => { if (active) setData(result) })
+      .catch(() => { if (active) setError(true) })
+    return () => { active = false }
+  }, [])
+
   const { theme = 'light' } = useOutletContext() ?? {}
   const [tab, setTab] = useState('open')
   const [query, setQuery] = useState('')
   const [site, setSite] = useState('all')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
-  const [selected, setSelected] = useState(null)
+  const [localSelection, setSelected] = useState(null)
 
   const ready = !loading && !error && Boolean(data)
   const filterTabsRef = useServiceFilterGlide(tab, ready)
@@ -776,13 +764,11 @@ export default function InvoicesPage({
     ).values()
   ).sort((a, b) => a.name.localeCompare(b.name))
 
-
-
   const counts = {
     open: openInvoices.length,
     overdue: overdueInvoices.length,
     paid: invoices.filter(item => item.payment_status === 'paid').length,
-    payments: invoices.reduce((sum, item) => sum + item.payments.length, 0),
+    payments: issued.reduce((sum, item) => sum + item.payments.length, 0),
     all: invoices.length,
   }
 
@@ -806,7 +792,7 @@ export default function InvoicesPage({
 
     return (
       searchText.includes(query.trim().toLowerCase()) &&
-            (site === 'all' || String(invoice.job.site.id) === site) &&
+      (site === 'all' || String(invoice.job.site.id) === site) &&
       (tab === 'payments' ||
         inDateRange(invoice.issue_date, dateFrom, dateTo))
     )
@@ -827,7 +813,7 @@ export default function InvoicesPage({
         : b.issue_date.localeCompare(a.issue_date)
     )
 
-  const ledgerRows = filtered
+  const ledgerRows = filtered.filter(invoice => invoice.status === 'issued')
     .flatMap(invoice =>
       invoice.payments.map(item => ({ ...item, invoice }))
     ).filter(row => inDateRange(row.paid_at, dateFrom, dateTo))
@@ -841,13 +827,19 @@ export default function InvoicesPage({
     setTab('open')
   }
 
-  const selectedInvoice = selected
-    ? invoices.find(item => item.id === selected.id)
-    : null
+  const linked = id !== null || number !== null
+  const matches = linked ? invoices.filter(item =>
+    id !== null ? String(item.id) === id : item.number === number
+  ) : []
+  const selected = localSelection ?? (matches.length === 1 ? { id: matches[0].id, pay: false } : null)
+  const selectedInvoice = invoices.find(item => item.id === selected?.id)
+  function closeInvoice() {
+    setSelected(null)
+    if (linked) setParams({}, { replace: true })
+  }
 
   return (
     <div className="sv-page" data-theme={theme}>
-
 
       <div className="sv-main">
         <main
@@ -878,24 +870,27 @@ export default function InvoicesPage({
             </div>
           )}
 
-          {!loading && !error && !data && (
-            <div className="sv-message">
-              <ReceiptIcon size={32} aria-hidden="true" />
-              <h2>Invoice data is not connected yet</h2>
-              <p>
-                Your invoices and payments will appear here once the
-                customer billing API is connected.
-              </p>
-            </div>
-          )}
-
           {ready && (
             <>
-              {data.is_demo && (
-                <p className="sv-demo-notice">
-                  Preview mode · Fictional invoices. No live backend
-                  connection.
-                </p>
+              {linked && matches.length !== 1 && (
+                <p className="sv-message" role="status">This invoice is unavailable.</p>
+              )}
+              {data.pendingServiceCharges?.length > 0 && (
+                <details className="iv-gap">
+                  <summary>Service charges pending invoice ({data.pendingServiceCharges.length})</summary>
+                  <p>These charges are excluded from the outstanding balance.</p>
+                  <ul className="iv-list">
+                    {data.pendingServiceCharges.map(charge => (
+                      <li key={charge.id}>
+                        <div>
+                          <strong>{charge.description}</strong>
+                          <span>{charge.jobReference} · {charge.equipment} · {charge.site}</span>
+                        </div>
+                        <b>{formatMoney(charge.balanceMinor / 100, charge.currency)}</b>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
 
               <section className="sv-summary iv-summary" aria-label="Invoice summary">
@@ -1094,9 +1089,9 @@ export default function InvoicesPage({
               )}
 
               <p className="iv-footnote">
-                Amounts for this Riyadh demo account are shown in SAR.
+
                 Payments appear after our team confirms and records them.
-                Preview bank details are fictional.
+
               </p>
             </>
           )}
@@ -1110,7 +1105,7 @@ export default function InvoicesPage({
             invoice={selectedInvoice}
             focusPay={selected.pay}
             onDownloadInvoice={onDownloadInvoice}
-            onClose={() => setSelected(null)}
+            onClose={closeInvoice}
           />
         )}
       </div>

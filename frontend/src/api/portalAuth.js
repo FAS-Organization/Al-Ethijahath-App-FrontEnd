@@ -111,7 +111,7 @@ export async function logout() {
 }
 
 export async function downloadDocument(item) {
-  const match = /^\/api\/v1(\/customer\/files\/(?:pdf|contract|attachment|monthly)\/\d+\/)$/.exec(item.url || item.file_url)
+  const match = /^\/api\/v1(\/customer\/(?:files\/(?:pdf|contract|attachment|monthly)\/\d+|billing\/statement)\/)$/.exec(item.url || item.file_url)
   if (!match) throw new Error('Unknown document URL')
   const blob = await portalRequest(match[1], { asBlob: true })
   const url = URL.createObjectURL(blob)
