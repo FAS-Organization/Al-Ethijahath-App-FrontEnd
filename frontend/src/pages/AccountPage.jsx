@@ -32,57 +32,9 @@ import {
 } from '@phosphor-icons/react'
 
 import CompanyAvatar from '../components/CompanyAvatar'
-import { ACCOUNT_PREVIEW_DATA } from '../data/accountPreviewData'
+import { portalRequest, changePassword, updateContactName } from '../api/portalAuth'
 import './ServicesPage.css'
 import './AccountPage.css'
-
-// =========================================================
-// FRONTEND DATA CONTRACT
-//
-// Every customer account belongs to ONE region (each region has its own
-// company logins). Sites are the warehouses, branches or sub-companies
-// of the company inside that same region.
-//
-// data = {
-//   is_demo?: boolean,
-//   account: {
-//     id,
-//     customer_number,             // e.g. 'CUST-0042'
-//     status,                      // 'active' | 'pending_approval' | 'suspended'
-//     member_since,                // date
-//     region: { id, name, currency },          // read-only for the customer
-//     company: { name, billing_address, tax_number },
-//     contact: { full_name, email, phone },
-//     sites: [{
-//       id, name,
-//       kind,                      // 'warehouse' | 'branch' | 'sub_company' | 'other'
-//       address, contact_name, contact_phone,    // contact fields optional
-//       equipment_count,
-//     }],
-//     summary: { equipment_count, open_jobs, open_invoices },
-//     preferences: {
-//       channels: { email, whatsapp, sms },          // booleans
-//       topics:   { quotations, visits, payments },  // booleans
-//     },
-//     password_changed_at,         // date or null
-//   }
-// }
-//
-// Handlers (each returns a Promise; throw an Error to show its message):
-//   onSaveCompany({ name? , billing_address? , tax_number? })   // one field at a time
-//   onSaveContact({ full_name? , phone? })                      // one field at a time
-//   onSaveSite({ name, kind, address, contact_name, contact_phone }, siteId | null)
-//   onSavePreferences({ channels, topics })
-//   onChangePassword({ current_password, new_password })
-//   onSignOut()
-// A handler may return the saved object; if it does not, the values
-// that were sent are shown.
-//
-// Django mapping: User, CustomerCompany, CustomerSite. The region comes
-// from the company's own region and is never edited here. The email is
-// the login and is not editable here.
-// =========================================================
-
 
 const STATUSES = {
   active: { label: 'Active', tone: 'green' },
@@ -115,13 +67,13 @@ const CHANNELS = [
   {
     key: 'whatsapp',
     label: 'WhatsApp',
-    hint: 'Short messages for visits and payment reminders.',
+    hint: 'Save your WhatsApp preference.',
     icon: WhatsappLogoIcon,
   },
   {
     key: 'sms',
     label: 'SMS',
-    hint: 'Text messages to your phone number.',
+    hint: 'Save your SMS preference.',
     icon: ChatTextIcon,
   },
 ]
@@ -158,8 +110,6 @@ function formatDate(value) {
     year: 'numeric',
   }).format(parsed)
 }
-
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 // ---------- validation (each returns '' when the value is fine) ----------
 
@@ -583,6 +533,14 @@ function ProfilePanel({ account, onSaveCompany, onSaveContact }) {
         />
 
         <EditableRow
+          label="Registration number"
+          value={company.registration_number}
+          optional
+          validate={value => value.trim().length > 80 ? 'Use at most 80 characters.' : ''}
+          onSave={registration_number => onSaveCompany({ registration_number })}
+        />
+
+        <EditableRow
           label="Billing address"
           value={company.billing_address}
           multiline
@@ -602,9 +560,9 @@ function ProfilePanel({ account, onSaveCompany, onSaveContact }) {
 
         <EditableRow
           label="Region"
-          value={`${region.name} · ${region.currency}`}
+          value={region ? [region.name, region.currency].join(' · ') : 'Unassigned'}
           readOnly
-          hint={`Your account belongs to ${region.name}, so invoices are in ${region.currency} and payments go to our ${region.name} account. Contact support to change it.`}
+          hint="Contact our team to change your registered region."
         />
       </section>
 
@@ -632,7 +590,7 @@ function ProfilePanel({ account, onSaveCompany, onSaveContact }) {
           label="Phone"
           value={contact.phone}
           type="tel"
-          hint="Used for WhatsApp and SMS messages."
+          hint="Your main contact number."
           validate={validators.phone}
           onSave={value => onSaveContact({ phone: value })}
         />
@@ -798,11 +756,11 @@ function SitesPanel({ sites, region, onAdd, onEdit }) {
     <>
       <PanelHead
         title="Sites"
-        intro={`Your warehouses, branches and sub-companies in ${region.name}. Choose one when you request a service.`}
+        intro="Choose a site when requesting service. Contact us to change your registered region."
       >
         <span className="ac-region-pill">
           <GlobeHemisphereWestIcon size={15} aria-hidden="true" />
-          All in {region.name}
+          {region?.name || 'No region assigned'}
         </span>
       </PanelHead>
 
@@ -856,12 +814,12 @@ function SitesPanel({ sites, region, onAdd, onEdit }) {
         })}
 
         <li className="ac-site-add">
-          <button type="button" onClick={onAdd}>
+          <button type="button" disabled={!region} onClick={onAdd}>
             <span>
               <PlusIcon size={22} aria-hidden="true" />
             </span>
             <strong>Add a site</strong>
-            <small>Another warehouse, branch or sub-company</small>
+            <small>{region ? 'Another warehouse, branch or sub-company' : 'Contact support to assign a region first.'}</small>
           </button>
         </li>
       </ul>
@@ -899,7 +857,71 @@ function Switch({ id, icon: Icon, label, hint, checked, onChange }) {
   )
 }
 
-function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword }) {
+function Approvers({ people, onSave }) {
+  const base = useId()
+  const [draft, setDraft] = useState(null)
+  const saving = useSaving()
+  const toggle = useSaving()
+  const fields = [
+    { name: 'name', label: 'Approver name' },
+    { name: 'email', label: 'Approver email', type: 'email' },
+    { name: 'designation', label: 'Designation', optional: true },
+  ]
+  function edit(person) {
+    saving.clear()
+    toggle.clear()
+    setDraft(person)
+  }
+  async function submit(event) {
+    event.preventDefault()
+    const { name, email, designation, id } = draft
+    const ok = await saving.run(() => onSave(id, {
+      name: name.trim(), email: email.trim(), designation: designation.trim(),
+    }))
+    if (ok) setDraft(null)
+  }
+  return (
+    <section className="ac-group" aria-label="Authorized approvers">
+      <PanelHead title="Authorized approvers"
+        intro="These people can sign for your company. Adding an approver does not create a portal login.">
+        <button type="button" className="sv-primary" disabled={toggle.busy}
+          onClick={() => edit({ name: '', email: '', designation: '' })}>
+          <PlusIcon size={16} aria-hidden="true" /> Add approver
+        </button>
+      </PanelHead>
+      {people.length === 0 && <p className="ac-hint">No additional approvers.</p>}
+      {people.length > 0 && (
+        <fieldset className="ac-switches ac-sharing-users" disabled={toggle.busy}>
+          <legend>Authorized signers</legend>
+          {people.map(person => (
+            <div key={person.id} className="ac-sharing-user">
+              <Switch id={base + '-approver-' + person.id}
+                label={person.name + ' · ' + person.email}
+                hint={[person.designation, person.is_active ? 'Active' : 'Inactive'].filter(Boolean).join(' · ')}
+                checked={person.is_active}
+                onChange={is_active => toggle.run(() => onSave(person.id, { is_active }))} />
+              <button className="ac-edit" type="button" aria-label={'Edit approver ' + person.email}
+                onClick={() => edit(person)}>Edit</button>
+            </div>
+          ))}
+        </fieldset>
+      )}
+      {toggle.failure && <p className="ac-error" role="alert">{toggle.failure}</p>}
+      {draft && (
+        <Modal title={draft.id ? 'Edit approver' : 'Add approver'} submitLabel="Save approver"
+          busy={saving.busy} failure={saving.failure} onSubmit={submit} onClose={() => setDraft(null)}>
+          {fields.map(field => (
+            <Field key={field.name} id={base + '-' + field.name} field={field}
+              value={draft[field.name]} disabled={saving.busy}
+              onChange={(key, value) => { saving.clear(); setDraft({ ...draft, [key]: value }) }} />
+          ))}
+        </Modal>
+      )}
+    </section>
+  )
+}
+
+function AccountSharingPanel({ users, onSaveUser, onToggleUser }) {
   const idBase = useId()
   const [adding, setAdding] = useState(false)
   const [closing, setClosing] = useState(false)
@@ -914,19 +936,17 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
   const [otp, setOtp] = useState('')
   const [otpStatus, setOtpStatus] = useState('idle')
 
-  const otpTimer = useRef(null)
+  const [challenge, setChallenge] = useState('')
+  const [busy, setBusy] = useState(false)
+  const target = users.find(user => user.email === editingEmail)
   const addRef = useRef(null)
   const editorFormRef = useRef(null)
-
-  useEffect(() => {
-    return () => clearTimeout(otpTimer.current)
-  }, [])
 
   const emailIsValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
   const emailVerified = otpStatus === 'verified'
 
   function resetVerification() {
-    clearTimeout(otpTimer.current)
+    setChallenge('')
     setShowOtp(false)
     setOtp('')
     setOtpStatus('idle')
@@ -938,43 +958,51 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
     setError('')
   }
 
-  function startEmailVerification() {
-    if (!emailIsValid) return
-
-    setShowOtp(true)
-    setOtp('')
-    setOtpStatus('idle')
+  async function startEmailVerification() {
+    if (!emailIsValid || busy) return
+    setBusy(true)
     setError('')
+    try {
+      const result = await portalRequest('/customer/service-access/challenges/', {
+        body: { email: email.trim(), ...(target && { service_user_id: target.id }) },
+      })
+      setChallenge(result.challenge)
+      setShowOtp(true)
+      setOtp('')
+      setOtpStatus('idle')
+    } catch (problem) {
+      setError(problem.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
-  function handleOtpChange(value) {
+  async function handleOtpChange(value) {
+    if (busy) return
     const digits = value.replace(/\D/g, '').slice(0, 4)
-
     setOtp(digits)
     setError('')
-
-    if (digits.length !== 4) {
-      setOtpStatus('idle')
-      return
-    }
-
-    // Automatically start the demo verification after 4 digits.
+    setOtpStatus('idle')
+    if (digits.length !== 4 || !challenge) return
+    setBusy(true)
     setOtpStatus('verifying')
-
-    otpTimer.current = setTimeout(() => {
-      if (digits === '1234') {
-        setOtpStatus('verified')
-      } else {
-        setOtpStatus('error')
-        setOtp('')
-        setError('Incorrect OTP. Please try again.')
-      }
-    }, 1200)
+    try {
+      await portalRequest('/customer/service-access/challenges/' + challenge + '/verify/', {
+        body: { code: digits },
+      })
+      setOtpStatus('verified')
+    } catch (problem) {
+      setOtpStatus('error')
+      setOtp('')
+      setError(problem.status === 404 ? 'Please request a fresh verification code.' : problem.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
-  function addUser(event) {
+  async function addUser(event) {
     event.preventDefault()
-
+    if (busy) return
     if (!emailVerified) {
       setError('Please verify the email address before continuing.')
       return
@@ -987,16 +1015,16 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
     setNotice('')
 
     try {
-      onSaveUser(values, editingEmail)
+      setBusy(true)
+      await onSaveUser(target?.id, { email: email.trim(), password: values.password, challenge })
       closeEditor()
+      setNotice(editingEmail ? 'Service login updated.' : 'Service login created.')
 
-      setNotice(
-        editingEmail
-          ? 'Demo service login updated.'
-          : 'Demo service login created.'
-      )
     } catch (problem) {
-      setError(problem.message)
+      if (problem.status === 404) resetVerification()
+      setError(problem.status === 404 ? 'Please verify the email again.' : problem.message)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -1013,7 +1041,8 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
   }
 
   function closeEditor() {
-    clearTimeout(otpTimer.current)
+    editorFormRef.current?.reset()
+    resetVerification()
     setAdding(false)
     setClosing(true)
     setShowPassword(false)
@@ -1031,9 +1060,19 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
     resetVerification()
   }
 
-  function toggleUser(user, enabled) {
-    onToggleUser(user.email, enabled)
-    setNotice(`${user.email}: access ${enabled ? 'enabled' : 'disabled'}.`)
+  async function toggleUser(user, enabled) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await onToggleUser(user.id, { is_enabled: enabled })
+      setNotice(user.email + (enabled ? ' enabled.' : ' disabled.'))
+    } catch (problem) {
+      setError(problem.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -1048,7 +1087,7 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
             className="sv-primary"
             type="button"
             aria-expanded={adding}
-            onClick={() => openEditor()}
+            disabled={busy || adding} onClick={() => openEditor()}
           >
             <PlusIcon size={16} aria-hidden="true" />
             Add service user
@@ -1057,7 +1096,7 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
       </PanelHead>
 
       <p className="ac-hint">
-        Demo only. Use temporary test credentials. Demo users last until this tab is refreshed.
+        Service users can submit requests only. They cannot access your invoices, documents or account settings.
       </p>
 
       <div
@@ -1084,7 +1123,7 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
                 name="email"
                 type="email"
                 autoComplete="off"
-                value={email}
+                value={email} readOnly={busy}
                 onChange={event => handleEmailChange(event.target.value)}
                 required
               />
@@ -1094,9 +1133,9 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
                   className="sv-secondary ac-verify-button"
                   type="button"
                   onClick={startEmailVerification}
-                  disabled={otpStatus === 'verifying'}
+                  disabled={busy}
                 >
-                  Verify email
+                  {showOtp ? 'Resend code' : 'Verify email'}
                 </button>
               )}
 
@@ -1126,7 +1165,7 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
                       maxLength={4}
                       placeholder="0000"
                       value={otp}
-                      readOnly={otpStatus === 'verifying'}
+                      readOnly={busy}
                       onChange={event => handleOtpChange(event.target.value)}
                       aria-invalid={otpStatus === 'error'}
                       aria-describedby={`${idBase}-otp-hint`}
@@ -1154,7 +1193,7 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
                   </div>
 
                   <p id={`${idBase}-otp-hint`} className="ac-otp-hint">
-                    Enter the four-digit code. Demo code <strong>1234</strong>.
+                    Enter the four-digit code sent to this address. It expires in 10 minutes.
                   </p>
                 </div>
               </div>
@@ -1167,18 +1206,18 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
 
           {/* Password field stays disabled until email verification */}
           <div className="ac-field">
-            <label htmlFor={`${idBase}-password`}>Initial password</label>
+            <label htmlFor={idBase + '-password'}>{editingEmail ? 'New password' : 'Initial password'}</label>
 
             <div className="ac-sharing-password">
               <input
                 id={`${idBase}-password`}
                 name="password"
                 type={showPassword ? 'text' : 'password'}
-                defaultValue={editingEmail ? getDemoPassword(editingEmail) : ''}
+                key={challenge + String(emailVerified)}
                 minLength={8}
                 maxLength={128}
                 autoComplete="new-password"
-                disabled={!emailVerified}
+                disabled={!emailVerified} readOnly={busy}
                 required
               />
 
@@ -1207,7 +1246,7 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
             <button
               className="sv-secondary"
               type="button"
-              onClick={closeEditor}
+              disabled={busy} onClick={closeEditor}
             >
               Cancel
             </button>
@@ -1215,7 +1254,7 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
             <button
               className="sv-primary"
               type="submit"
-              disabled={!emailVerified}
+              disabled={!emailVerified || busy}
             >
               {editingEmail ? 'Save changes' : 'Create service login'}
             </button>
@@ -1228,7 +1267,7 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
       {users.length === 0 ? (
         <p className="ac-hint">No service users added yet.</p>
       ) : (
-        <fieldset className="ac-switches ac-sharing-users">
+        <fieldset className="ac-switches ac-sharing-users" disabled={busy || adding}>
           <legend>Service users</legend>
 
           {users.map((user, index) => (
@@ -1236,8 +1275,8 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
               <Switch
                 id={`${idBase}-access-${index}`}
                 label={`Service access for ${user.email}`}
-                hint={user.isEnabled ? 'Active · Can request service' : 'Disabled'}
-                checked={user.isEnabled}
+                hint={user.is_enabled ? 'Active · Can request service' : 'Disabled'}
+                checked={user.is_enabled}
                 onChange={enabled => toggleUser(user, enabled)}
               />
 
@@ -1253,12 +1292,6 @@ function AccountSharingPanel({ users, onSaveUser, onToggleUser, getDemoPassword 
             </div>
           ))}
         </fieldset>
-      )}
-
-      {onSaveUser && (
-        <Link className="sv-secondary" to="/">
-          Try the demo login
-        </Link>
       )}
 
       {error && <p className="sv-error" role="alert">{error}</p>}
@@ -1304,7 +1337,7 @@ function PreferencesPanel({ preferences, onSave }) {
     <>
       <PanelHead
         title="Contact preferences"
-        intro="Choose where we send reminders and what we tell you about."
+        intro="Choose contact preferences and email reminder topics."
       />
 
       <div className="ac-prefs">
@@ -1339,7 +1372,8 @@ function PreferencesPanel({ preferences, onSave }) {
       </div>
 
       <p className="ac-hint">
-        Account and approval emails are always sent, whatever you choose.
+        WhatsApp and SMS preferences are saved for future use. Quotation and report approval emails
+        are handled separately from optional reminders.
       </p>
 
       {(problem || saving.failure) && (
@@ -1440,7 +1474,7 @@ function PasswordDialog({ onSave, onClose }) {
   return (
     <Modal
       title="Change password"
-      intro="Choose a new password for signing in."
+      intro="After saving, sign in again with your new password."
       submitLabel="Change password"
       busy={saving.busy}
       failure={saving.failure}
@@ -1581,43 +1615,124 @@ function SecurityPanel({ changedAt, onChangePassword, onSignOut }) {
 
 // ---------- page ----------
 
-export default function AccountPage({
-  data = ACCOUNT_PREVIEW_DATA,
-  loading = false,
-  error = '',
-  onSaveCompany,
-  onSaveContact,
-  onSaveSite,
-  onSavePreferences,
-  onChangePassword,
-  onSignOut,
-  serviceUsers = [],
-  onSaveServiceUser,
-  getDemoPassword,
-  onToggleServiceUser,
-}) {
+function updateList(setRows, saved) {
+  setRows(rows => rows.some(row => row.id === saved.id)
+    ? rows.map(row => row.id === saved.id ? saved : row)
+    : [...rows, saved])
+}
+
+// Only repeat a failed network read. Never replay a save or an HTTP error.
+async function readSection(path, label, active) {
+  for (let attempt = 0; active(); attempt++) {
+    try {
+      const result = await portalRequest(path)
+      if (!result) throw new Error('Missing response')
+      return result
+    } catch (error) {
+      if (error instanceof TypeError && attempt === 0 && active()) {
+        await new Promise(resolve => setTimeout(resolve, 350))
+        continue
+      }
+      const status = error.status ? ' (HTTP ' + error.status + ')' : ''
+      throw new Error('Could not load ' + label + status + '.', { cause: error })
+    }
+  }
+}
+
+async function loadProfile(active) {
+  const result = await readSection('/customer/account/', 'your account', active)
+  if (!active()) return
+  const profile = await readSection('/customer/profile/', 'company details', active)
+  if (!active()) return
+  const { account } = result
+  return { ...account, company: { ...account.company, registration_number: profile.registration_number } }
+}
+
+const loadUsers = active => readSection('/customer/service-access/', 'service users', active)
+const loadApprovers = active => readSection('/customer/approvers/', 'authorized approvers', active)
+
+function useAccountRead(load) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let active = true
+    // Skip an effect that React has already cleaned up during development.
+    Promise.resolve().then(async () => {
+      if (!active) return
+      try {
+        const result = await load(() => active)
+        if (active) setData(result)
+      } catch (problem) {
+        if (active) setError(problem.message)
+      }
+    })
+    return () => { active = false }
+  }, [load, attempt])
+  function retry() {
+    setError('')
+    setAttempt(n => n + 1)
+  }
+  return { data, setData, error, retry }
+}
+
+function SharingSettings() {
+  const users = useAccountRead(loadUsers)
+  const signers = useAccountRead(loadApprovers)
+
+  async function saveServiceUser(id, body) {
+    const saved = await portalRequest('/customer/service-access/' + (id ? id + '/' : ''), {
+      method: id ? 'PATCH' : 'POST', body,
+    })
+    updateList(users.setData, saved)
+  }
+
+  async function saveApprover(id, body) {
+    const saved = await portalRequest('/customer/approvers/' + (id ? id + '/' : ''), {
+      method: id ? 'PATCH' : 'POST', body,
+    })
+    updateList(signers.setData, saved)
+  }
+
+  return (
+    <>
+      {users.data ? (
+        <AccountSharingPanel users={users.data} onSaveUser={saveServiceUser}
+          onToggleUser={saveServiceUser} />
+      ) : <SharingStatus state={users} label="service users" />}
+      {signers.data ? (
+        <Approvers people={signers.data} onSave={saveApprover} />
+      ) : <SharingStatus state={signers} label="authorized approvers" />}
+    </>
+  )
+}
+
+function SharingStatus({ state, label }) {
+  if (!state.error) return <p role="status">Loading {label}…</p>
+  return (
+    <div className="sv-message" role="alert">
+      {state.error}{' '}
+      <button type="button" className="sv-secondary" onClick={state.retry}>Retry</button>
+    </div>
+  )
+}
+
+export default function AccountPage({ onSignOut }) {
   const idBase = useId()
   const { theme = 'light' } = useOutletContext() ?? {}
-  const [source, setSource] = useState(data)
-  const [account, setAccount] = useState(data?.account ?? null)
+  const { data: account, setData: setAccount, error, retry } = useAccountRead(loadProfile)
+  const loading = !account && !error
+
   const [searchParams] = useSearchParams()
   const [section, setSection] = useState(() =>
-    searchParams.get('section') === 'notifications' ? 'notifications' : 'profile',
+    SECTIONS.find(item => item.id === searchParams.get('section'))?.id || 'profile',
   )
   const [siteDialog, setSiteDialog] = useState(null)
   const [passwordOpen, setPasswordOpen] = useState(false)
   const tabListRef = useRef(null)
   const tabRefs = useRef({})
 
-  // A new data object from the API replaces what is shown.
-  if (data !== source) {
-    setSource(data)
-    setAccount(data?.account ?? null)
-  }
-
-  const ready = !loading && !error && Boolean(account)
-  const isDemo = Boolean(data?.is_demo)
-
+  const ready = Boolean(account)
   useLayoutEffect(() => {
     const track = tabListRef.current
     const selected = tabRefs.current[section]
@@ -1641,77 +1756,32 @@ export default function AccountPage({
     return () => observer.disconnect()
   }, [ready, section])
 
-  // Runs the real handler, or pretends to save in preview mode.
-  async function persist(handler, payload, fallbackWait = 700) {
-    if (handler) {
-      const result = await handler(payload)
-
-      return result && typeof result === 'object' ? result : payload
-    }
-
-    if (isDemo) {
-      await wait(fallbackWait)
-      return payload
-    }
-
-    throw new Error('Saving is not connected yet.')
-  }
-
   async function saveCompany(values) {
-    const saved = await persist(onSaveCompany, values)
-
-    setAccount(old => ({ ...old, company: { ...old.company, ...saved } }))
+    const saved = await portalRequest('/customer/profile/', { method: 'PATCH', body: values })
+    const field = Object.keys(values)[0]
+    setAccount(old => ({ ...old, company: { ...old.company, [field]: saved[field] } }))
   }
 
   async function saveContact(values) {
-    const saved = await persist(onSaveContact, values)
-
-    setAccount(old => ({ ...old, contact: { ...old.contact, ...saved } }))
+    const field = Object.keys(values)[0]
+    const key = field === 'full_name' ? 'contact_name' : 'contact_phone'
+    const saved = await portalRequest('/customer/profile/', { method: 'PATCH', body: { [key]: values[field] } })
+    setAccount(old => ({ ...old, contact: { ...old.contact, [field]: saved[key] } }))
+    if (field === 'full_name') updateContactName(account.contact.email, saved.contact_name)
   }
 
-  async function savePreferences(values) {
-    const saved = await persist(onSavePreferences, values)
-
-    setAccount(old => ({ ...old, preferences: saved }))
+  async function savePreferences(body) {
+    const preferences = await portalRequest('/customer/account/preferences/', { method: 'PUT', body })
+    setAccount(old => ({ ...old, preferences }))
   }
 
-  async function savePassword(values) {
-    await persist(onChangePassword, values, 900)
-
-    setAccount(old => ({
-      ...old,
-      password_changed_at: new Date().toISOString(),
-    }))
-  }
-
-  async function saveSite(values, siteId) {
-    const saved = await persist(
-      onSaveSite ? payload => onSaveSite(payload, siteId) : null,
-      values
-    )
-
-    setAccount(old => {
-      if (siteId) {
-        return {
-          ...old,
-          sites: old.sites.map(site =>
-            site.id === siteId ? { ...site, ...saved } : site
-          ),
-        }
-      }
-
-      return {
-        ...old,
-        sites: [
-          ...old.sites,
-          {
-            equipment_count: 0,
-            ...saved,
-            id: saved.id ?? `new-${Date.now()}`,
-          },
-        ],
-      }
+  async function saveSite(body, id) {
+    const saved = await portalRequest('/customer/sites/' + (id ? id + '/' : ''), {
+      method: id ? 'PATCH' : 'POST', body,
     })
+    setAccount(old => ({ ...old, sites: id
+      ? old.sites.map(site => site.id === id ? { ...site, ...saved } : site)
+      : [...old.sites, { equipment_count: 0, ...saved }] }))
   }
 
   function moveTab(event, index) {
@@ -1779,18 +1849,7 @@ export default function AccountPage({
 
           {error && (
             <div className="sv-message" role="alert">
-              Could not load your account. Please refresh and try again.
-            </div>
-          )}
-
-          {!loading && !error && !account && (
-            <div className="sv-message">
-              <BuildingsIcon size={32} aria-hidden="true" />
-              <h1>Account data is not connected yet</h1>
-              <p>
-                Your company details will appear here once the customer
-                account API is connected.
-              </p>
+              {error} <button type="button" className="sv-secondary" onClick={retry}>Retry</button>
             </div>
           )}
 
@@ -1803,7 +1862,7 @@ export default function AccountPage({
 
                   <span className="ac-cover-region">
                     <GlobeHemisphereWestIcon size={16} />
-                    {account.region.name} · {account.region.currency}
+                    {account.region ? account.region.name + ' · ' + account.region.currency : 'Region unassigned'}
                   </span>
                 </div>
 
@@ -1949,14 +2008,7 @@ export default function AccountPage({
                     />
                   )}
 
-                  {section === 'sharing' && (
-                    <AccountSharingPanel
-                      users={serviceUsers}
-                      onSaveUser={onSaveServiceUser}
-                      getDemoPassword={getDemoPassword}
-                      onToggleUser={onToggleServiceUser}
-                    />
-                  )}
+                  {section === 'sharing' && <SharingSettings />}
 
                   {section === 'security' && (
                     <SecurityPanel
@@ -1991,7 +2043,7 @@ export default function AccountPage({
 
         {passwordOpen && ready && (
           <PasswordDialog
-            onSave={savePassword}
+            onSave={changePassword}
             onClose={() => setPasswordOpen(false)}
           />
         )}

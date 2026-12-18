@@ -103,6 +103,20 @@ async function restoreSession() {
     else throw error
   }
 }
+export function updateContactName(email, name) {
+  if (activeUser?.email === email) publish({ ...activeUser, name })
+}
+
+export async function changePassword(values) {
+  const owner = activeUser
+  await portalRequest('/customer/account/password/', { body: values })
+  // The request may have rotated the refresh token. Leave any newer login alone.
+  if (activeUser !== owner) return
+  const pair = tokens()
+  clear()
+  if (pair?.refresh) await call('/auth/logout/', { body: { refresh: pair.refresh } }).catch(() => {})
+}
+
 export async function logout() {
   if (refreshing) await refreshing.catch(() => {})
   const pair = tokens()
