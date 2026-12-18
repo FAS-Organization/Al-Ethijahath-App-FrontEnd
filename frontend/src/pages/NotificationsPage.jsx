@@ -93,7 +93,9 @@ function NotificationCard({ item, onRead, now }) {
                 ? '/quotations?number=' + encodeURIComponent(item.reference)
                 : item.category === 'billing' && item.reference
                   ? '/billing?number=' + encodeURIComponent(item.reference)
-                  : item.destination_path}
+                  : item.event_type === 'rental_decision'
+                    ? '/extras?view=orders'
+                    : item.destination_path}
               onClick={() => onRead(item.id, true)}
             >
               {item.title}

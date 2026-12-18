@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useOutletContext } from 'react-router-dom'
+import { useOutletContext, useSearchParams } from 'react-router-dom'
 import {
   BroomIcon,
   CalendarBlankIcon,
@@ -26,13 +26,13 @@ import {
 
 import DateRangeFilter from '../components/DateRangeFilter'
 import { inDateRange } from '../utils/dateRange'
-import { RENTAL_ITEMS, RENTAL_ORDERS_PREVIEW } from '../data/rentalsPreviewData'
+import { portalRequest } from '../api/portalAuth'
 import './ServicesPage.css'
 import './ExtraServicesPage.css'
 
 // Only Rentals is open for now. Remove `locked` to open another service later.
 const SERVICES = [
-  { id: 'rentals', title: 'Rentals', text: 'Tools & equipments', icon: PackageIcon },
+  { id: 'rentals', title: 'Rentals', text: 'Tools & equipment', icon: PackageIcon },
   { id: 'transport', title: 'Transport', text: 'Move equipment', icon: TruckIcon, locked: true },
   { id: 'parts', title: 'Spare parts', text: 'Genuine parts', icon: WrenchIcon, locked: true },
   { id: 'cleaning', title: 'Site cleaning', text: 'After service work', icon: BroomIcon, locked: true },
@@ -52,8 +52,9 @@ const ICONS = {
 
 // The backend moves an order from 'processing' to 'confirmed' or 'rejected'.
 const STATUS = {
-  processing: { label: 'Pending', note: 'Our team is checking that these items are available. We will confirm shortly.' },
-  confirmed: { label: 'Confirmed', note: 'Confirmed. These items are ready for you. Our team will contact you about delivery.' },
+  processing: { label: 'Pending', note: 'Our team will check availability before confirming your request.' },
+  confirmed: { label: 'Confirmed', note: 'Our team has confirmed this rental.' },
+
   rejected: { label: 'Declined', note: '' },
 }
 
@@ -67,17 +68,11 @@ const STATUS_FILTERS = [
 function formatDate(value) {
   const parsed = new Date(value)
   if (Number.isNaN(parsed.getTime())) return 'Not recorded'
-  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(parsed)
-}
-
-function todayValue() {
-  const now = new Date()
-  const pad = number => String(number).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', day: 'numeric', month: 'short', year: 'numeric' }).format(parsed)
 }
 
 function ItemRow({ item, quantity, onChange }) {
-  const Icon = ICONS[item.icon] || PackageIcon
+  const Icon = Object.hasOwn(ICONS, item.icon) ? ICONS[item.icon] : PackageIcon
 
   return (
     <li className={`xs-item${quantity ? ' xs-item--on' : ''}`}>
@@ -135,7 +130,7 @@ function ConfirmDialog({ order, onClose, onHistory }) {
     >
       <div className="sv-dialog-header">
         <div>
-          <h2 id="xs-done-title">Rental order placed</h2>
+          <h2 id="xs-done-title">Rental request received</h2>
         </div>
         <button className="sv-close" type="button" aria-label="Close" onClick={() => dialogRef.current?.close()}>
           <XIcon size={20} aria-hidden="true" />
@@ -146,8 +141,9 @@ function ConfirmDialog({ order, onClose, onHistory }) {
         <CheckCircleIcon size={44} weight="fill" aria-hidden="true" />
         <h3>Order {order.id} received</h3>
         <p>
-          Your order is <strong>on process</strong>. Our team will check that these items are
-        available and confirm it. You can follow the status in Orders.
+          Your request is <strong>pending review</strong>. Stock is reserved only when
+          our team confirms it. You can follow the status in Orders.
+
         </p>
         <button
           className="sv-primary"
@@ -248,7 +244,16 @@ function OrderStatusSegments({ statusFilter, counts, onChange }) {
   )
 }
 
-export default function ExtraServicesPage({ items = RENTAL_ITEMS, initialOrders = RENTAL_ORDERS_PREVIEW }) {
+const rentalPath = '/customer/rentals/'
+
+export default function ExtraServicesPage() {
+  const [params] = useSearchParams()
+  const [attempt, setAttempt] = useState(0)
+  return <RentalPage key={attempt} showOrders={params.get('view') === 'orders'}
+    reload={() => setAttempt(value => value + 1)} />
+}
+
+function RentalPage({ showOrders, reload }) {
   const { theme = 'light' } = useOutletContext() ?? {}
   const [service, setService] = useState('rentals')
   const [upcomingOpen, setUpcomingOpen] = useState(false)
@@ -383,37 +388,58 @@ export default function ExtraServicesPage({ items = RENTAL_ITEMS, initialOrders 
 
     return () => animations.forEach(animation => animation.cancel())
   }, [upcomingOpen])
-  const [view, setView] = useState('rent')
+  const [view, setView] = useState(showOrders ? 'history' : 'rent')
   const rentalsViewRef = useSegmentGlide(service, view)
-  const [cart, setCart] = useState({})
+  const [cart, setCart] = useState(new Map())
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('All')
-  const [orders, setOrders] = useState(initialOrders)
+  const [items, setItems] = useState([])
+  const [orders, setOrders] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [problem, setProblem] = useState('')
+  const [sending, setSending] = useState(false)
+  const submitting = useRef(false)
+
+  useEffect(() => {
+    let active = true
+    portalRequest(rentalPath).then(data => {
+      if (!active) return
+      setItems(data.items)
+      setOrders(data.orders)
+      setLoading(false)
+    }).catch(() => {
+      if (active) setProblem('Could not load rental items and orders. Please try again.')
+    })
+    return () => { active = false }
+  }, [])
   const [placed, setPlaced] = useState(null)
-  const [statusFilter, setStatusFilter] = useState('processing')
+  const [statusFilter, setStatusFilter] = useState('all')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
 
   function openOrders() {
-    setStatusFilter('processing')
+    setDateFrom('')
+    setDateTo('')
+    setStatusFilter('all')
     setView('history')
   }
 
   function setQuantity(id, quantity) {
     setCart(current => {
-      const next = { ...current }
-      if (quantity <= 0) delete next[id]
-      else next[id] = quantity
+      const next = new Map(current)
+      if (quantity <= 0) next.delete(id)
+      else next.set(id, quantity)
+
       return next
     })
   }
 
   const categories = useMemo(
-    () => ['All', ...new Set(items.map(item => item.category))],
+    () => [...new Set(['All', ...items.map(item => item.category)])],
     [items],
   )
-  const selected = items.filter(item => cart[item.id] > 0)
-  const totalQuantity = selected.reduce((sum, item) => sum + cart[item.id], 0)
+  const selected = items.filter(item => cart.get(item.id) > 0)
+  const totalQuantity = selected.reduce((sum, item) => sum + cart.get(item.id), 0)
 
   const shown = items.filter(
     item =>
@@ -421,20 +447,24 @@ export default function ExtraServicesPage({ items = RENTAL_ITEMS, initialOrders 
       `${item.name} ${item.category} ${item.description}`.toLowerCase().includes(query.trim().toLowerCase())
   )
 
-  function confirmOrder() {
-    if (!selected.length) return
-
-    // Backend later: POST the order. The server creates it as 'processing'.
-    const order = {
-      id: `RNT-${1000 + orders.length + 1}`,
-      ordered_on: todayValue(),
-      status: 'processing',
-      items: selected.map(item => ({ id: item.id, name: item.name, quantity: cart[item.id] })),
+  async function requestRental() {
+    if (!selected.length || submitting.current || problem) return
+    submitting.current = true
+    setSending(true)
+    const body = { items: selected.map(({ id }) => ({ id, quantity: cart.get(id) })) }
+    try {
+      const order = await portalRequest(rentalPath, { body })
+      setOrders(current => [order, ...current])
+      setCart(new Map())
+      setPlaced(order)
+    } catch (error) {
+      setProblem(error.status === 400
+        ? 'The requested quantities are unavailable. Refresh rentals to check stock and select items again.'
+        : 'We could not verify your request. Refresh rentals and check Orders before trying again.')
+    } finally {
+      submitting.current = false
+      setSending(false)
     }
-
-    setOrders(current => [order, ...current])
-    setCart({})
-    setPlaced(order)
   }
 
   const dated = orders.filter(order => inDateRange(order.ordered_on, dateFrom, dateTo))
@@ -446,7 +476,7 @@ export default function ExtraServicesPage({ items = RENTAL_ITEMS, initialOrders 
   }
   const visibleOrders = dated
     .filter(order => statusFilter === 'all' || order.status === statusFilter)
-    .sort((a, b) => b.ordered_on.localeCompare(a.ordered_on) || b.id.localeCompare(a.id))
+    .sort((a, b) => new Date(b.ordered_on) - new Date(a.ordered_on) || b.order_id - a.order_id)
 
   return (
     <div className="sv-page" data-theme={theme}>
@@ -519,22 +549,31 @@ export default function ExtraServicesPage({ items = RENTAL_ITEMS, initialOrders 
               <header className="xs-panel-head">
                 <div>
                   <h2>Rentals</h2>
-                  <p>Rent power tools and site equipment. Our team confirms every order.</p>
+                  <p>Request items from your region. Stock is reserved when our team confirms your order.</p>
                 </div>
 
                 <div ref={rentalsViewRef} className="xs-switch" role="group" aria-label="Rentals view">
                   <button type="button" aria-pressed={view === 'rent'} onClick={() => setView('rent')}>
                     <PackageIcon size={17} aria-hidden="true" /> Rent items
                   </button>
-                  <button type="button" aria-pressed={view === 'history'} onClick={openOrders}>
+                  <button type="button" aria-pressed={view === 'history'} onClick={openOrders} disabled={sending}>
                     <ClipboardTextIcon size={17} aria-hidden="true" /> Orders
-                    <span>{orders.length}</span>
+                    {!loading && <span>{orders.length}</span>}
                   </button>
                 </div>
               </header>
 
-              {view === 'rent' ? (
-                <div className="xs-rent">
+              {problem && (
+                <div className="sv-message" role="alert">
+                  <p>{problem}</p>
+                  <button className="sv-action" type="button" onClick={reload}>Refresh rentals</button>
+                </div>
+              )}
+              {loading ? (
+                !problem && <p className="xs-empty" role="status">Loading rentals…</p>
+              ) : view === 'rent' ? (
+
+                <div className="xs-rent" inert={sending} aria-busy={sending}>
                   <div className="xs-catalog">
                     <label className="xs-search">
                       <span className="sv-sr">Search items</span>
@@ -556,11 +595,13 @@ export default function ExtraServicesPage({ items = RENTAL_ITEMS, initialOrders 
                     {shown.length ? (
                       <ul className="xs-items">
                         {shown.map(item => (
-                          <ItemRow key={item.id} item={item} quantity={cart[item.id] || 0} onChange={setQuantity} />
+                          <ItemRow key={item.id} item={item} quantity={cart.get(item.id) || 0} onChange={setQuantity} />
                         ))}
                       </ul>
                     ) : (
-                      <p className="xs-empty">No items match your search.</p>
+                      <p className="xs-empty">{items.length
+                        ? 'No items match your search.'
+                        : 'No rental items are currently available in your region.'}</p>
                     )}
                   </div>
 
@@ -572,7 +613,7 @@ export default function ExtraServicesPage({ items = RENTAL_ITEMS, initialOrders 
                         {selected.map(item => (
                           <li key={item.id}>
                             <span>{item.name}</span>
-                            <b>× {cart[item.id]}</b>
+                            <b>× {cart.get(item.id)}</b>
                             <button type="button" aria-label={`Remove ${item.name}`} onClick={() => setQuantity(item.id, 0)}>
                               <XIcon size={14} aria-hidden="true" />
                             </button>
@@ -588,11 +629,12 @@ export default function ExtraServicesPage({ items = RENTAL_ITEMS, initialOrders 
                       <strong>{totalQuantity}</strong>
                     </div>
 
-                    <button className="sv-primary" type="button" disabled={!totalQuantity} onClick={confirmOrder}>
-                      <CheckCircleIcon size={18} aria-hidden="true" /> Confirm rental
+                    <button className="sv-primary" type="button" disabled={!totalQuantity || sending || Boolean(problem)} onClick={requestRental}>
+                      <CheckCircleIcon size={18} aria-hidden="true" /> {sending ? 'Submitting…' : 'Request rental'}
+
                     </button>
                     {totalQuantity > 0 && (
-                      <button className="xs-clear" type="button" onClick={() => setCart({})}>
+                      <button className="xs-clear" type="button" onClick={() => setCart(new Map())}>
                         Clear all
                       </button>
                     )}
@@ -661,7 +703,7 @@ export default function ExtraServicesPage({ items = RENTAL_ITEMS, initialOrders 
                       ))}
                     </ol>
                   ) : (
-                    <p className="xs-empty">No orders match these filters.</p>
+                    <p className="xs-empty">{orders.length ? 'No orders match these filters.' : 'No rental orders yet.'}</p>
                   )}
                 </div>
               )}
