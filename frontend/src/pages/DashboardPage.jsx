@@ -24,7 +24,7 @@ import {
   YAxis,
 } from 'recharts'
 
-import { useNavigate, useOutletContext } from 'react-router-dom'
+import { Link, useNavigate, useOutletContext } from 'react-router-dom'
 import { CustomerFeed } from '../api/customerFeed'
 import { downloadDocument, portalRequest } from '../api/portalAuth'
 import './DashboardPage.css'
@@ -357,6 +357,7 @@ export default function DashboardPage() {
     return () => { active = false }
   }, [])
   return <Dashboard data={data} loading={!data && !error} error={error}
+    onReschedule={item => navigate('/maintenance?reschedule=' + item.id)}
     onOpenEquipment={item => navigate('/equipment?equipment=' + item.id)} />
 }
 
@@ -532,7 +533,9 @@ function Dashboard({
                 <details className="ed-charge-strip">
                   <summary>{data.pending_actions.length} outstanding actions</summary>
                   <ul>{data.pending_actions.map(action => (
-                    <li key={action.kind + ':' + action.id}>{action.reference} · {action.instruction}</li>
+                    <li key={action.kind + ':' + action.id}>{action.reference} · {action.kind === 'reschedule'
+                    ? <Link to={'/maintenance?request=' + action.id}>{action.instruction}</Link>
+                    : action.instruction}</li>
                   ))}</ul>
                 </details>
               )}

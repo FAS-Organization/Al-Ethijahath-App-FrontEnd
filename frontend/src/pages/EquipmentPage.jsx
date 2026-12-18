@@ -727,6 +727,8 @@ export default function EquipmentPage() {
   const records = useServiceRecords('equipment')
   const selected = params.get('equipment')
   return <EquipmentList {...records} selected={selected}
+    onOpenCoverage={row => navigate('/maintenance?contract=' + row.contract.id)}
+    onOpenAppointment={visit => navigate('/maintenance?appointment=' + visit.id)}
     onOpenService={record => navigate('/services?service=' + encodeURIComponent(record.reference || record.job.id))}
     onOpenDocument={downloadServiceDocument}
     onRequestService={item => navigate('/services?request=' + item.id)} />

@@ -285,7 +285,9 @@ export default function NotificationsPage() {
             <details className="np-alert-strip">
               <summary>{actions.length} outstanding {actions.length === 1 ? 'action' : 'actions'}</summary>
               <ul>{actions.map(action => (
-                <li key={action.kind + ':' + action.id}>{action.reference} · {action.instruction}</li>
+                <li key={action.kind + ':' + action.id}>{action.reference} · {action.kind === 'reschedule'
+                    ? <Link to={'/maintenance?request=' + action.id}>{action.instruction}</Link>
+                    : action.instruction}</li>
               ))}</ul>
             </details>
           )}

@@ -14,10 +14,11 @@ import {
   XIcon,
 } from '@phosphor-icons/react'
 
-import {
-  MAINTENANCE_PREVIEW_DATA,
-  ALTERNATIVE_PREVIEW,
-} from '../data/maintenancePreviewData'
+import { useContext } from 'react'
+import { useLocation } from 'react-router-dom'
+import { CustomerFeed } from '../api/customerFeed'
+import { portalRequest, downloadServiceDocument } from '../api/portalAuth'
+
 import './AmcSchedulePage.css'
 
 const TZ = 'Asia/Riyadh'
@@ -70,6 +71,8 @@ const SERVICE_STATUS_TEXT = {
   awaiting_parts: 'awaiting parts',
   in_progress: 'in progress',
   on_hold: 'on hold',
+  completed: 'completed',
+  cancelled: 'cancelled',
 }
 
 // ---------- Helpers ----------
@@ -133,39 +136,15 @@ function monthKey(value) {
   return DATE_ONLY.test(value) ? value.slice(0, 7) : dayKey(value).slice(0, 7)
 }
 
-function fmtMoney(value) {
-  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'SAR', maximumFractionDigits: 0 }).format(
-    value || 0
-  )
-}
-
-// Dummy records, built relative to today. Used only when the data has no such arrays.
-function buildDummyMonthly(today) {
-  const y = Number(today.slice(0, 4))
-  const m = Number(today.slice(5, 7))
-  const d = (offset, day) => new Date(Date.UTC(y, m - 1 + offset, day)).toISOString().slice(0, 10)
-  const make = (prefix, offset, rows, build) =>
-    rows.map((row, i) => ({ id: `${prefix}-${offset}-${i}`, reference: `${prefix}-${offset === 0 ? 'C' : offset === -1 ? 'P' : 'O'}${i + 1}`, ...build(row, i, offset) }))
-
-  const invoices = [
-    ...make('INV', 0, [[12500, 12500], [8400, 3000], [5200, 0]], ([total, paid], i, o) => ({ date: d(o, 3 + i * 6), total, paid })),
-    ...make('INV', -1, [[9800, 9800], [6100, 2000]], ([total, paid], i, o) => ({ date: d(o, 5 + i * 8), total, paid })),
-    ...make('INV', -2, [[7300, 7300]], ([total, paid], i, o) => ({ date: d(o, 9), total, paid })),
-  ]
-  const quotations = [
-    ...make('QUO', 0, [['approved', 4200], ['pending', 6800], ['pending', 2300], ['rejected', 1500]], ([status, amount], i, o) => ({ date: d(o, 2 + i * 4), status, amount })),
-    ...make('QUO', -1, [['approved', 3900], ['approved', 5100], ['pending', 2700]], ([status, amount], i, o) => ({ date: d(o, 4 + i * 7), status, amount })),
-    ...make('QUO', -2, [['approved', 4800]], ([status, amount], i, o) => ({ date: d(o, 11), status, amount })),
-  ]
-  const inspections = [
-    ...make('INS', 0, ['completed', 'completed', 'pending', 'in_progress', 'overdue'], (status, i, o) => ({ date: d(o, 2 + i * 5), status })),
-    ...make('INS', -1, ['completed', 'completed', 'completed', 'pending'], (status, i, o) => ({ date: d(o, 3 + i * 6), status })),
-  ]
-  const job_cards = [
-    ...make('JOB', 0, ['completed', 'completed', 'in_progress', 'in_progress', 'pending', 'on_hold'], (status, i, o) => ({ date: d(o, 1 + i * 4), status })),
-    ...make('JOB', -1, ['completed', 'completed', 'completed', 'completed', 'pending'], (status, i, o) => ({ date: d(o, 2 + i * 5), status })),
-  ]
-  return { invoices, quotations, inspections, job_cards }
+function amounts(rows, field) {
+  const totals = new Map()
+  for (const row of rows) {
+    const currency = row.currency || 'SAR'
+    totals.set(currency, (totals.get(currency) || 0) + Number(row[field]))
+  }
+  return Array.from(totals, ([currency, value]) =>
+    new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(value)
+  ).join(' + ') || '—'
 }
 
 function computeMonthly(source, key) {
@@ -173,8 +152,7 @@ function computeMonthly(source, key) {
   const tally = list => list.reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] || 0) + 1 }), {})
 
   const invoices = inMonth(source.invoices)
-  const total = invoices.reduce((sum, i) => sum + i.total, 0)
-  const paid = invoices.reduce((sum, i) => sum + Math.min(i.paid, i.total), 0)
+
   const quotations = inMonth(source.quotations)
   const inspections = inMonth(source.inspections)
   const jobs = inMonth(source.job_cards)
@@ -182,16 +160,16 @@ function computeMonthly(source, key) {
   return {
     pay: {
       count: invoices.length,
-      total,
-      paid,
-      outstanding: total - paid,
-      pendingInvoices: invoices.filter(i => i.paid < i.total).length,
+      outstanding: amounts(invoices, 'outstanding'),
+      pendingInvoices: invoices.filter(i => Number(i.outstanding) > 0).length,
+
     },
     quo: {
       count: quotations.length,
       ...tally(quotations),
-      amount: quotations.reduce((sum, q) => sum + q.amount, 0),
-      pendingAmount: quotations.filter(q => q.status === 'pending').reduce((sum, q) => sum + q.amount, 0),
+      amount: amounts(quotations, 'amount'),
+      pendingAmount: amounts(quotations.filter(q => q.status === 'pending'), 'amount'),
+
     },
     ins: { count: inspections.length, ...tally(inspections) },
     job: { count: jobs.length, ...tally(jobs) },
@@ -222,6 +200,7 @@ function dateTimeLabel(start, end) {
 }
 
 function months(count) {
+  if (!count) return 'Not specified'
   return `${count} ${count === 1 ? 'month' : 'months'}`
 }
 
@@ -357,15 +336,13 @@ function Message({ icon: Icon, title, children, action }) {
 }
 
 function PdfControl({ url, label = 'Contract PDF' }) {
-  return url ? (
-    <a className="sc-action" href={url} target="_blank" rel="noreferrer">
-      <FilePdfIcon size={16} aria-hidden="true" /> {label}
-    </a>
-  ) : (
-    <button className="sc-action" type="button" disabled title="Sample PDF unavailable">
-      <FilePdfIcon size={16} aria-hidden="true" /> Sample PDF unavailable
+  return (
+    <button className="sc-action" type="button" disabled={!url}
+      onClick={() => downloadServiceDocument({ url, title: label + '.pdf' })}>
+      <FilePdfIcon size={16} aria-hidden="true" /> {url ? label : 'PDF unavailable'}
     </button>
   )
+
 }
 
 // ---------- Current contract (shown in full on the page) ----------
@@ -425,7 +402,7 @@ function CurrentContract({ contract, rows, stats, handlers }) {
                   <div className="sc-machine-title">
                     <h5>{row.equipment.name}</h5>
                     <p>
-                      {row.equipment.asset} · {row.equipment.serial}
+                      {[row.equipment.asset, row.equipment.serial].filter(Boolean).join(' · ') || 'No asset or serial number'}
                     </p>
                   </div>
                   <Badge status={row.state.tone}>{row.state.label}</Badge>
@@ -645,7 +622,7 @@ function AppointmentCard({ appointment, equipment, site, request, eligible, hand
   const completed = appointment.status === 'completed'
 
   return (
-    <article className="sc-appointment">
+    <article className="sc-appointment" id={'visit-' + appointment.id}>
       <div className="sc-tile" aria-hidden="true">
         <strong>{tile.day}</strong>
         <span>{tile.month}</span>
@@ -724,7 +701,8 @@ function RescheduleForm({ appointment, equipment, site, minDate, today, onSubmit
   const [errors, setErrors] = useState({})
   const [failure, setFailure] = useState('')
 
-  function submit(event) {
+  const [sending, setSending] = useState(false)
+  async function submit(event) {
     event.preventDefault()
     const form = event.currentTarget
     const values = Object.fromEntries(new FormData(form))
@@ -746,9 +724,12 @@ function RescheduleForm({ appointment, equipment, site, minDate, today, onSubmit
     }
 
     try {
-      onSubmit({ appointment, date: values.date, reason: values.reason.trim() })
+      if (sending) return
+      setSending(true)
+      await onSubmit({ appointment, date: values.date, reason: values.reason.trim() })
       onClose()
     } catch (error) {
+      setSending(false)
       setFailure(error instanceof Error ? error.message : 'Unable to submit the request.')
     }
   }
@@ -826,7 +807,7 @@ function RescheduleForm({ appointment, equipment, site, minDate, today, onSubmit
           <button className="sc-action" type="button" onClick={onClose}>
             Cancel
           </button>
-          <button className="sc-action sc-action--solid" type="submit">
+          <button className="sc-action sc-action--solid" type="submit" disabled={sending}>
             Submit request
           </button>
         </footer>
@@ -864,7 +845,6 @@ function useSegmentHighlight(selection, visible) {
   return segmentsRef
 }
 
-
 function MonthlyReport({ appointments, equipmentById, siteById, summaries, relatedServices, today, handlers, source }) {
   // Initial state = current month/year, every time the tab opens.
   const [year, setYear] = useState(() => Number(today.slice(0, 4)))
@@ -898,19 +878,7 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
   const [openId, setOpenId] = useState(null)
   const key = `${year}-${String(month).padStart(2, '0')}`
 
-  // Use real arrays when the data has them, otherwise dummy records.
-  const extra = useMemo(() => {
-    const dummy = buildDummyMonthly(today)
-    const pick = name => (Array.isArray(source?.[name]) ? source[name] : dummy[name])
-    return {
-      demo: ['invoices', 'quotations', 'inspections', 'job_cards'].some(name => !Array.isArray(source?.[name])),
-      invoices: pick('invoices'),
-      quotations: pick('quotations'),
-      inspections: pick('inspections'),
-      job_cards: pick('job_cards'),
-    }
-  }, [source, today])
-  const monthly = useMemo(() => computeMonthly(extra, key), [extra, key])
+  const monthly = useMemo(() => computeMonthly(source, key), [source, key])
 
   const years = [
     Number(today.slice(0, 4)),
@@ -1039,13 +1007,13 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
                   <div className="sc-month-group-head">
                     <h4>Payments</h4>
                     {monthly.pay.count > 0 && (
-                      <Badge status={monthly.pay.outstanding === 0 ? 'completed' : 'pending'}>
-                        {monthly.pay.outstanding === 0 ? 'Nothing due' : 'Payment due'}
+                      <Badge status={monthly.pay.pendingInvoices === 0 ? 'completed' : 'pending'}>
+                        {monthly.pay.pendingInvoices === 0 ? 'Nothing due' : 'Payment due'}
                       </Badge>
                     )}
                   </div>
                   <dl>
-                    <GroupRow label="Amount to pay" value={fmtMoney(monthly.pay.outstanding)} alert={monthly.pay.outstanding > 0} />
+                    <GroupRow label="Amount to pay" value={monthly.pay.outstanding} alert={monthly.pay.pendingInvoices > 0} />
                     <GroupRow label="Invoices to pay" value={monthly.pay.pendingInvoices} alert={monthly.pay.pendingInvoices > 0} />
                   </dl>
                 </div>
@@ -1058,7 +1026,7 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
                     <GroupRow label="Approved" value={monthly.quo.approved || 0} />
                     <GroupRow label="Awaiting approval" value={monthly.quo.pending || 0} alert={(monthly.quo.pending || 0) > 0} />
                     <GroupRow label="Rejected" value={monthly.quo.rejected || 0} />
-                    <GroupRow label="Total / pending amount" value={`${fmtMoney(monthly.quo.amount)} / ${fmtMoney(monthly.quo.pendingAmount)}`} />
+                    <GroupRow label="Total / pending amount" value={`${monthly.quo.amount} / ${monthly.quo.pendingAmount}`} />
                   </dl>
                 </div>
 
@@ -1089,7 +1057,6 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
                 </div>
               </div>
 
-              {extra.demo && <p className="sc-note">Sample figures for preview. Real records will replace them.</p>}
             </section>
           )}
 
@@ -1258,9 +1225,8 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
                           </ActionButton>
                         ))}
                         {entry.pdf_url && (
-                          <a className="sc-action" href={entry.pdf_url} target="_blank" rel="noreferrer">
-                            Summary PDF
-                          </a>
+                          <PdfControl url={entry.pdf_url} label="Summary PDF" />
+
                         )}
                       </div>
                     </div>
@@ -1286,21 +1252,33 @@ function ScheduleContent({ data, handlers }) {
     return next.toISOString().slice(0, 10)
   }, [today])
 
-  const [tab, setTab] = useState('contracts')
+  const feed = useContext(CustomerFeed)
+  const { search } = useLocation()
+  const params = new URLSearchParams(search)
+  const target = data.appointments.find(a => a.id === Number(params.get('appointment') || params.get('reschedule')))
+  const [tab, setTab] = useState(params.has('request') ? 'requests' : target ? 'schedule' : 'contracts')
+  useEffect(() => {
+    const requestId = new URLSearchParams(search).get('request')
+    if (requestId) document.getElementById('request-' + requestId)?.scrollIntoView({ block: 'center' })
+    if (target) document.getElementById('visit-' + target.id)?.scrollIntoView({ block: 'center' })
+  }, [target, search])
   const [query, setQuery] = useState('')
   const [contractStatus, setContractStatus] = useState('all')
   const [contractSite, setContractSite] = useState('all')
-  const [view, setView] = useState('upcoming')
+  const [view, setView] = useState(target && !isUpcoming(target, now) ? 'past' : 'upcoming')
   const visitSegmentsRef = useSegmentHighlight(view, tab === 'schedule')
   const [siteFilter, setSiteFilter] = useState('all')
   const [equipmentFilter, setEquipmentFilter] = useState('all')
   const [purposeFilter, setPurposeFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
-  const [appointments, setAppointments] = useState(data.appointments)
-  const [requests, setRequests] = useState(data.reschedule_requests)
-  const [openContract, setOpenContract] = useState(null)
-  const [rescheduleId, setRescheduleId] = useState(null)
+  const appointments = data.appointments
+  const { requests, setRequests } = handlers
+  const [openContract, setOpenContract] = useState(Number(params.get('contract')))
+  const [rescheduleId, setRescheduleId] = useState(() =>
+    target && params.has('reschedule') && isEligible(target) ? target.id : null
+  )
   const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
 
   // Customers never see internal draft contracts.
   const contracts = data.contracts.filter(contract => contract.status !== 'draft')
@@ -1325,11 +1303,11 @@ function ScheduleContent({ data, handlers }) {
 
   const currentCoverages = data.coverages.filter(isCurrent)
 
-  function upcomingVisitFor(equipmentId) {
+  function upcomingVisitFor(coverage) {
     return appointments
       .filter(
         a =>
-          a.equipment_id === equipmentId &&
+          a.amc_coverage_id === coverage.id && a.purpose === 'maintenance' &&
           ['planned', 'confirmed'].includes(a.status) &&
           parse(a.scheduled_start) > now
       )
@@ -1344,6 +1322,7 @@ function ScheduleContent({ data, handlers }) {
 
   function isEligible(appointment) {
     return (
+      (appointment.can_reschedule || appointment.reschedule) &&
       ['planned', 'confirmed'].includes(appointment.status) &&
       parse(appointment.scheduled_start) > now &&
       !requests.some(r => r.appointment_id === appointment.id && OPEN_REQUEST.includes(r.status))
@@ -1351,9 +1330,10 @@ function ScheduleContent({ data, handlers }) {
   }
 
   function dueNote(coverage) {
-    const visit = upcomingVisitFor(coverage.equipment_id)
-    const related = data.related_services.find(service => service.equipment_id === coverage.equipment_id)
-    const overdue = coverage.next_service_due_date < today
+    const visit = upcomingVisitFor(coverage)
+    const related = data.related_services.find(service => service.amc_coverage_id === coverage.id &&
+      !['completed', 'cancelled', 'closed'].includes(service.status))
+    const overdue = Boolean(coverage.next_service_due_date && coverage.next_service_due_date < today)
     if (overdue && related) {
       return `Maintenance overdue · Related service ${related.reference} is ${
         SERVICE_STATUS_TEXT[related.status] || 'open'
@@ -1375,8 +1355,8 @@ function ScheduleContent({ data, handlers }) {
       .map(coverage => {
         const equipment = equipmentById.get(coverage.equipment_id)
         const current = contract?.status === 'active' && isCurrent(coverage)
-        const overdue = current && coverage.next_service_due_date < today
-        const visit = current ? upcomingVisitFor(coverage.equipment_id) : null
+        const overdue = current && Boolean(coverage.next_service_due_date && coverage.next_service_due_date < today)
+        const visit = current ? upcomingVisitFor(coverage) : null
         const state = overdue
           ? { tone: 'accent', label: 'Overdue' }
           : visit
@@ -1446,7 +1426,7 @@ function ScheduleContent({ data, handlers }) {
   const previousContracts = contracts
     .filter(c => c.status !== 'active')
     .filter(c => contractStatus === 'all' || c.status === contractStatus)
-    .filter(c => rowsFor(c.id).some(row => rowMatches(row, c)))
+    .filter(c => (!needle && contractSite === 'all') || rowsFor(c.id).some(row => rowMatches(row, c)))
 
   const visibleContractCount = currentPanels.length + previousContracts.length
 
@@ -1457,7 +1437,7 @@ function ScheduleContent({ data, handlers }) {
       if (view === 'upcoming' && !upcoming) return false
       if (view === 'past' && upcoming) return false
       if (siteFilter !== 'all' && String(a.site_id) !== siteFilter) return false
-      if (equipmentFilter !== 'all' && a.equipment_id !== equipmentFilter) return false
+      if (equipmentFilter !== 'all' && String(a.equipment_id) !== equipmentFilter) return false
       if (purposeFilter !== 'all' && a.purpose !== purposeFilter) return false
       if (statusFilter !== 'all' && a.status !== statusFilter) return false
       return true
@@ -1471,8 +1451,8 @@ function ScheduleContent({ data, handlers }) {
   const dueWithoutVisit =
     view !== 'past' && purposeFilter === 'all' && statusFilter === 'all'
       ? currentCoverages
-          .filter(coverage => !upcomingVisitFor(coverage.equipment_id))
-          .filter(coverage => equipmentFilter === 'all' || coverage.equipment_id === equipmentFilter)
+          .filter(coverage => !upcomingVisitFor(coverage))
+          .filter(coverage => equipmentFilter === 'all' || String(coverage.equipment_id) === equipmentFilter)
           .filter(coverage => {
             const equipment = equipmentById.get(coverage.equipment_id)
             return siteFilter === 'all' || String(equipment?.site_id) === siteFilter
@@ -1485,91 +1465,31 @@ function ScheduleContent({ data, handlers }) {
   const rescheduleAppointment = appointments.find(a => a.id === rescheduleId)
   const contractToShow = contractById.get(openContract)
 
-  // ----- Demo request actions (backend transition rules still pending) -----
-  function addRequest({ appointment, date, reason }) {
-    if (!isEligible(appointment)) {
-      throw new Error('This appointment already has an open request or cannot be rescheduled.')
+  async function addRequest({ appointment, date, reason }) {
+    const row = await portalRequest('/customer/appointments/' + appointment.id + '/reschedule/', {
+      body: { date, reason, schedule_version: appointment.schedule_version },
+    })
+    setRequests(list => [row, ...list])
+    setMessage('Request submitted. Your current appointment stays scheduled until confirmation.')
+    setTab('requests')
+    feed.refresh()
+  }
+
+  async function respond(request, action) {
+    if (busy) return
+    setBusy(true)
+    try {
+      const row = await portalRequest('/customer/reschedules/' + request.id + '/respond/', {
+        body: { action, alternative_date: request.alternative_date },
+      })
+      setRequests(list => list.map(item => item.id === row.id ? row : item))
+      setMessage(action === 'withdraw' ? 'Request withdrawn.' : 'Date accepted. Waiting for the team to confirm the time.')
+      feed.refresh()
+    } catch (error) {
+      setMessage(error.message + ' Refresh to check the current schedule.')
+    } finally {
+      setBusy(false)
     }
-    setRequests(list => [
-      {
-        id: `rr-demo-${list.length + 1}`,
-        appointment_id: appointment.id,
-        reference: appointment.reference,
-        equipment_id: appointment.equipment_id,
-        original_start: appointment.scheduled_start,
-        requested_date: date,
-        reason,
-        submitted_at: now.toISOString(),
-        status: 'pending',
-        responded_at: null,
-        notes: null,
-        alternative_date: null,
-        alternative_note: null,
-        customer_response: null,
-      },
-      ...list,
-    ])
-    setMessage('Demo reschedule request submitted.')
-  }
-
-  function updateRequest(id, changes) {
-    setRequests(list => list.map(r => (r.id === id ? { ...r, ...changes } : r)))
-  }
-
-  function withdraw(request) {
-    updateRequest(request.id, {
-      status: 'withdrawn',
-      responded_at: now.toISOString(),
-      notes: 'You withdrew this request.',
-    })
-    setMessage('Demo request withdrawn. Your appointment is unchanged.')
-  }
-
-  function acceptAlternative(request) {
-    updateRequest(request.id, { customer_response: 'accepted_alternative' })
-    setMessage(
-      `You accepted ${fmtShort(request.alternative_date)}. The exact time still needs confirmation from our team.`
-    )
-  }
-
-  function demoConfirm(request) {
-    const start = `${request.alternative_date}T10:00:00+03:00`
-    const end = `${request.alternative_date}T11:00:00+03:00`
-    updateRequest(request.id, {
-      status: 'accepted',
-      responded_at: now.toISOString(),
-      confirmed_start: start,
-      confirmed_end: end,
-      notes: 'Visit confirmed with an explicit time (demo).',
-    })
-    setAppointments(list =>
-      list.map(a => (a.id === request.appointment_id ? { ...a, scheduled_start: start, scheduled_end: end } : a))
-    )
-    setMessage(`Demo: appointment moved to ${dateTimeLabel(start, end)}.`)
-  }
-
-  const alternativeRequest = requests.find(r => r.id === ALTERNATIVE_PREVIEW.id)
-  const alternativeOn = alternativeRequest?.status === 'alternative_proposed'
-  const canTogglePreview =
-    alternativeRequest && OPEN_REQUEST.includes(alternativeRequest.status) && !alternativeRequest.customer_response
-
-  function togglePreview(on) {
-    updateRequest(
-      ALTERNATIVE_PREVIEW.id,
-      on
-        ? {
-            status: 'alternative_proposed',
-            alternative_date: ALTERNATIVE_PREVIEW.alternative_date,
-            alternative_note: ALTERNATIVE_PREVIEW.alternative_note,
-            responded_at: now.toISOString(),
-          }
-        : {
-            status: 'pending',
-            alternative_date: null,
-            alternative_note: null,
-            responded_at: null,
-          }
-    )
   }
 
   function clearContractFilters() {
@@ -1596,11 +1516,6 @@ function ScheduleContent({ data, handlers }) {
 
   return (
     <>
-      {data.is_demo && (
-        <p className="sc-demo-notice">
-          Preview mode · Fictional records for Riyadh. No live backend connection. No email or notification is sent.
-        </p>
-      )}
 
       <section className="sc-summary" aria-label="Schedule summary">
         {summary.map(({ label, value, icon: Icon }) => (
@@ -1837,7 +1752,7 @@ function ScheduleContent({ data, handlers }) {
               <ul className="sc-due-list">
                 {dueWithoutVisit.map(coverage => {
                   const equipment = equipmentById.get(coverage.equipment_id)
-                  const overdue = coverage.next_service_due_date < today
+                  const overdue = Boolean(coverage.next_service_due_date && coverage.next_service_due_date < today)
                   return (
                     <li key={coverage.id}>
                       <WarningCircleIcon size={20} aria-hidden="true" />
@@ -1892,19 +1807,6 @@ function ScheduleContent({ data, handlers }) {
       {/* ---------------- Reschedule requests ---------------- */}
       {tab === 'requests' && (
         <section id="sc-panel-requests" role="tabpanel" aria-labelledby="sc-tab-requests" className="sc-panel">
-          {data.is_demo && (
-            <label className="sc-preview-toggle">
-              <input
-                type="checkbox"
-                checked={alternativeOn}
-                disabled={!canTogglePreview}
-                onChange={event => togglePreview(event.target.checked)}
-              />
-              <span>
-                Preview scenario: show <strong>Alternative proposed</strong> (11 Nov) for 1045A instead of Pending
-              </span>
-            </label>
-          )}
 
           {!sortedRequests.length ? (
             <Message icon={ArrowsClockwiseIcon} title="No reschedule requests">
@@ -1930,7 +1832,7 @@ function ScheduleContent({ data, handlers }) {
                     const appointment = appointments.find(a => a.id === request.appointment_id)
                     const open = OPEN_REQUEST.includes(request.status)
                     return (
-                      <tr key={request.id}>
+                      <tr key={request.id} id={'request-' + request.id}>
                         <th scope="row">
                           {equipmentById.get(request.equipment_id)?.name}
                           <small>Job {request.reference}</small>
@@ -1956,11 +1858,11 @@ function ScheduleContent({ data, handlers }) {
                           {request.status === 'alternative_proposed' && (
                             <span>
                               <strong>Alternative: {fmtDate(request.alternative_date)}.</strong> {request.alternative_note}
-                              {request.customer_response === 'accepted_alternative' &&
+                              {request.customer_response === 'accepted' &&
                                 ' You accepted this date. Our team still needs to confirm the exact time.'}
                             </span>
                           )}
-                          {request.notes && <span>{request.notes}</span>}
+                          {request.notes && request.status !== 'alternative_proposed' && <span>{request.notes}</span>}
                           {request.confirmed_start && (
                             <small>Confirmed: {dateTimeLabel(request.confirmed_start, request.confirmed_end)}</small>
                           )}
@@ -1968,21 +1870,17 @@ function ScheduleContent({ data, handlers }) {
                         <td>
                           {open ? (
                             <div className="sc-cell-actions">
-                              {request.status === 'alternative_proposed' && !request.customer_response && (
+                              {request.can_accept_alternative && (
                                 <button
                                   className="sc-action sc-action--solid"
                                   type="button"
-                                  onClick={() => acceptAlternative(request)}
+                                  disabled={busy} onClick={() => respond(request, 'accept_alternative')}
                                 >
                                   Accept {fmtShort(request.alternative_date)}
                                 </button>
                               )}
-                              {data.is_demo && request.customer_response === 'accepted_alternative' && (
-                                <button className="sc-action" type="button" onClick={() => demoConfirm(request)}>
-                                  Demo: team confirms {fmtShort(request.alternative_date)}, 10:00–11:00
-                                </button>
-                              )}
-                              <button className="sc-action" type="button" onClick={() => withdraw(request)}>
+
+                              <button className="sc-action" type="button" disabled={busy} onClick={() => respond(request, 'withdraw')}>
                                 Withdraw request
                               </button>
                             </div>
@@ -2047,28 +1945,33 @@ function ScheduleContent({ data, handlers }) {
 // AMC & SERVICE SCHEDULE PAGE
 // =========================================================
 
-export default function AmcSchedulePage({
-  data = MAINTENANCE_PREVIEW_DATA,
-  loading = false,
-  error = '',
-  onOpenEquipment,
-  onOpenServiceHistory,
-  onOpenAppointment,
-  onOpenService,
-  onOpenCompletion,
-}) {
+export default function AmcSchedulePage() {
   const navigate = useNavigate()
+  const { search } = useLocation()
   const { theme = 'light' } = useOutletContext() ?? {}
-
-  const ready = !loading && !error && Boolean(data)
-
-  // Buttons work out of the box. Pass your own handlers to open exact records.
+  const [requests, setRequests] = useState([])
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    let active = true
+    portalRequest('/customer/maintenance/').then(result => {
+      if (active) {
+        setRequests(result.reschedule_requests)
+        setData(result)
+      }
+    }).catch(() => { if (active) setError(true) })
+    return () => { active = false }
+  }, [])
+  const loading = !data && !error
+  const equipment = id => navigate('/equipment?equipment=' + id)
+  const service = ref => navigate('/services?service=' + encodeURIComponent(ref))
   const handlers = {
-    onOpenEquipment: onOpenEquipment ?? (() => navigate('/equipment')),
-    onOpenServiceHistory: onOpenServiceHistory ?? (() => navigate('/equipment')),
-    onOpenAppointment: onOpenAppointment ?? (() => navigate('/maintenance')),
-    onOpenService: onOpenService ?? (() => navigate('/services')),
-    onOpenCompletion: onOpenCompletion ?? (() => navigate('/services')),
+    requests, setRequests,
+    onOpenEquipment: equipment,
+    onOpenServiceHistory: equipment,
+    onOpenAppointment: visit => navigate('/maintenance?appointment=' + visit.id),
+    onOpenService: service,
+    onOpenCompletion: service,
   }
 
   return (
@@ -2092,13 +1995,7 @@ export default function AmcSchedulePage({
             </div>
           )}
 
-          {!loading && !error && !data && (
-            <Message icon={TruckIcon} title="Schedule data is not connected yet">
-              Your contracts and visits will appear here once the customer schedule API is connected.
-            </Message>
-          )}
-
-          {ready && <ScheduleContent data={data} handlers={handlers} />}
+          {data && <ScheduleContent key={search} data={data} handlers={handlers} />}
 
           <div className="portal-page-footer-space" aria-hidden="true" />
         </main>

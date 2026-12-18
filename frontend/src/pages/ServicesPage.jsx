@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { useSearchParams, useOutletContext } from 'react-router-dom'
+import { useNavigate, useSearchParams, useOutletContext } from 'react-router-dom'
 import {
   ArrowRightIcon,
   CalendarBlankIcon,
@@ -968,8 +968,10 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
   )
 }
 export default function ServicesPage({ serviceOnly = false }) {
+  const navigate = useNavigate()
   const records = useServiceRecords(serviceOnly ? 'request' : 'services')
   return <ServiceList {...records} serviceOnly={serviceOnly}
+    onRequestReschedule={serviceOnly ? undefined : (_, visit) => navigate('/maintenance?reschedule=' + visit.id)}
     onRequestService={submitServiceRequest} onOpenDocument={downloadServiceDocument} />
 }
 
