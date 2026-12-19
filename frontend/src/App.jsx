@@ -40,6 +40,7 @@ function initialTheme() {
 function AppRoutes() {
   const location = useLocation()
   const user = useSyncExternalStore(auth.subscribe, auth.currentUser)
+  const logoutNotice = useSyncExternalStore(auth.subscribe, auth.currentLogoutNotice)
   const [ready, setReady] = useState(() => Boolean(auth.currentUser()))
   const [problem, setProblem] = useState('')
   useEffect(() => {
@@ -65,7 +66,7 @@ function AppRoutes() {
   if (!ready) return <main role="status">{problem || 'Opening your portal…'} {problem && <button onClick={() => window.location.reload()}>Retry</button>}</main>
   if (!user) return (
     <Routes>
-      <Route path="/" element={<SignupPage theme={theme} onToggleTheme={toggleTheme} onLogin={auth.login} onRegister={auth.register} />} />
+      <Route path="/" element={<SignupPage theme={theme} onToggleTheme={toggleTheme} onLogin={auth.login} onRegister={auth.register} logoutNotice={logoutNotice} />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )

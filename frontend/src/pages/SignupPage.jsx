@@ -35,7 +35,7 @@ const loginFields = [
   ['password', 'Password', 'password', 'current-password'],
 ]
 
-export default function SignupPage({ onRegister, onLogin, theme = 'light', onToggleTheme }) {
+export default function SignupPage({ onRegister, onLogin, theme = 'light', onToggleTheme, logoutNotice }) {
   const [mode, setMode] = useState('signup')
   const [visible, setVisible] = useState({})
   const [errors, setErrors] = useState({})
@@ -555,7 +555,7 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
                   role="status"
                   aria-live="polite"
                 >
-                  {status}
+                  {status || logoutNotice}
                 </div>
               </form>
 

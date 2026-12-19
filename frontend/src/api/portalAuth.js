@@ -3,6 +3,9 @@ const configured = import.meta.env?.VITE_API_BASE_URL
 const base = (configured || (import.meta.env?.DEV ? 'http://127.0.0.1:8000/api/v1' : '/api/v1')).replace(/\/+$/, '')
 const key = 'ethijahath.portal.tokens.v1'
 let refreshing
+let restoring
+let generation = 0
+let logoutNotice = ''
 let activeUser = null
 const listeners = new Set()
 export function subscribe(listener) {
@@ -10,6 +13,7 @@ export function subscribe(listener) {
   return () => listeners.delete(listener)
 }
 export function currentUser() { return activeUser }
+export function currentLogoutNotice() { return logoutNotice }
 function publish(user) {
   activeUser = user
   for (const listener of listeners) listener()
@@ -18,13 +22,16 @@ function tokens() {
   try { return JSON.parse(sessionStorage.getItem(key)) } catch { return null }
 }
 function clear() {
+  generation++
+  refreshing = null
+  restoring = null
   sessionStorage.removeItem(key)
   publish(null)
 }
-async function call(path, {body, access, asBlob, method = body ? 'POST' : 'GET'} = {}) {
+async function call(path, {body, access, asBlob, signal, method = body ? 'POST' : 'GET'} = {}) {
   const multipart = body instanceof FormData
   const response = await fetch(base + path, {
-    method, credentials: 'omit', cache: 'no-store',
+    method, signal, credentials: 'omit', cache: 'no-store',
     headers: { ...(body && !multipart && {'Content-Type': 'application/json'}),
       ...(access && {Authorization: 'Bearer ' + access}) },
     ...(body && {body: multipart ? body : JSON.stringify(body)}),
@@ -46,59 +53,105 @@ function save(pair) {
 function allowed(user) { return ['customer', 'service_requester'].includes(user?.role) }
 
 export function register(payload) { return call('/auth/register/', {body: payload}) }
+function requireCurrent(version) {
+  if (generation !== version) throw new Error('Your session has changed.')
+}
+
+async function revoke(refresh) {
+  if (!refresh) return
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 5000)
+  try {
+    await call('/auth/logout/', { body: { refresh }, signal: controller.signal })
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 export async function login(payload) {
+  const version = generation
   const pair = await call('/auth/login/', {body: payload})
-  if (!allowed(pair.user)) {
-    await call('/auth/logout/', {body: {refresh: pair.refresh}})
+  if (generation !== version || !allowed(pair.user)) {
+    void revoke(pair.refresh).catch(() => {})
+    requireCurrent(version)
     throw new Error('Please use the staff admin to sign in with this account.')
   }
   save(pair)
+  generation++
+  refreshing = null
+  restoring = null
+  logoutNotice = ''
   publish(pair.user)
 }
-async function rotate(pair) {
+async function rotate(pair, version) {
   try {
     const next = await call('/auth/refresh/', {body: {refresh: pair.refresh}})
-    if (tokens()?.refresh !== pair.refresh) throw new Error('Your session has changed.')
+    if (generation !== version || tokens()?.refresh !== pair.refresh) {
+      // A refresh already in flight can issue a token after local sign-out.
+      void revoke(next?.refresh).catch(() => reportRevocationFailure(version + 1))
+      throw new Error('Your session has changed.')
+    }
     save(next)
     return next.access
   } catch (error) {
-    if ([401,403].includes(error.status) && tokens()?.refresh === pair.refresh) clear()
+    if (generation === version && [401,403].includes(error.status) && tokens()?.refresh === pair.refresh) clear()
     throw error
   }
 }
 export async function portalRequest(path, options = {}) {
+  const version = generation
   const pair = tokens()
   if (!pair?.access) throw new Error('Please sign in.')
-  try { return await call(path, {...options, access: pair.access}) }
-  catch (error) {
+  try {
+    const result = await call(path, {...options, access: pair.access})
+    requireCurrent(version)
+    return result
+  } catch (error) {
+    requireCurrent(version)
     if (error.status !== 401) throw error
     let next = tokens()
-    if (!next || (!activeUser && pair.refresh !== next.refresh)) throw error
+    if (!next) throw error
     if (next.access === pair.access) {
-      refreshing ??= rotate(pair).finally(() => { refreshing = null })
+      if (!refreshing) {
+        const pending = rotate(pair, version).finally(() => {
+          if (refreshing === pending) refreshing = null
+        })
+        refreshing = pending
+      }
       await refreshing
+      requireCurrent(version)
       next = tokens()
     }
     if (!next) throw error
-    try { return await call(path, {...options, access: next.access}) }
-    catch (retryError) {
-      if (retryError.status === 401 && tokens()?.access === next.access) clear()
+    try {
+      const result = await call(path, {...options, access: next.access})
+      requireCurrent(version)
+      return result
+    } catch (retryError) {
+      if (generation === version && retryError.status === 401 && tokens()?.access === next.access) clear()
       throw retryError
     }
   }
 }
-let restoring
 export function restore() {
-  restoring ??= restoreSession().finally(() => { restoring = null })
+  if (!restoring) {
+    const pending = restoreSession().finally(() => {
+      if (restoring === pending) restoring = null
+    })
+    restoring = pending
+  }
   return restoring
 }
 async function restoreSession() {
+  const version = generation
   if (!tokens()?.refresh) return
   try {
     const user = await portalRequest('/auth/me/')
+    if (generation !== version) return
     if (allowed(user)) publish(user)
     else clear()
   } catch (error) {
+    if (generation !== version) return
     if ([401,403].includes(error.status)) clear()
     else throw error
   }
@@ -108,20 +161,32 @@ export function updateContactName(email, name) {
 }
 
 export async function changePassword(values) {
-  const owner = activeUser
+  const version = generation
   await portalRequest('/customer/account/password/', { body: values })
   // The request may have rotated the refresh token. Leave any newer login alone.
-  if (activeUser !== owner) return
-  const pair = tokens()
-  clear()
-  if (pair?.refresh) await call('/auth/logout/', { body: { refresh: pair.refresh } }).catch(() => {})
+  if (generation !== version) return
+  await logout()
+}
+
+function reportRevocationFailure(version) {
+  if (generation === version && !activeUser) {
+    logoutNotice = 'Signed out on this device. The server could not confirm session revocation.'
+    publish(null)
+  }
 }
 
 export async function logout() {
-  if (refreshing) await refreshing.catch(() => {})
   const pair = tokens()
-  if (pair?.refresh) await call('/auth/logout/', {body: {refresh: pair.refresh}})
+  logoutNotice = ''
+  // Clear this device before doing any network work.
   clear()
+  const version = generation
+  try {
+    await revoke(pair?.refresh)
+  } catch {
+    // A late failure must not affect a newer sign-in.
+    reportRevocationFailure(version)
+  }
 }
 
 export async function documentBlob(item) {
