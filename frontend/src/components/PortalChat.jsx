@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CaretRightIcon, RobotIcon, XIcon } from '@phosphor-icons/react'
+import { portalRequest } from '../api/portalAuth'
 import PortalChatRobot from './PortalChatRobot'
 import './PortalChat.css'
 
@@ -34,9 +35,6 @@ export default function PortalChat() {
   const dialogRef = useRef(null)
   const backdropPressRef = useRef(false)
   const logRef = useRef(null)
-  const apiKey = import.meta.env.DEV
-    ? (import.meta.env.VITE_CHAT_DEMO_API_KEY ?? '')
-    : ''
   const [question, setQuestion] = useState('')
   const [messages, setMessages] = useState([])
   const [isSending, setIsSending] = useState(false)
@@ -52,14 +50,7 @@ export default function PortalChat() {
 
   const expression = isSending ? 'thinking' : error ? 'concerned' : 'smile'
 
-  const lanDemoHosts = (import.meta.env.VITE_CHAT_DEMO_HOSTS ?? '')
-    .split(',')
-    .map(host => host.trim())
-    .filter(Boolean)
 
-  const demoEnabled =
-    import.meta.env.DEV &&
-    ['localhost', '127.0.0.1', '[::1]', ...lanDemoHosts].includes(window.location.hostname)
 
   useEffect(() => {
     const log = logRef.current
@@ -398,36 +389,35 @@ export default function PortalChat() {
 
   async function handleSubmit(event) {
     event.preventDefault()
-
-    const key = apiKey.trim()
     const text = question.trim()
+    if (isSending || !text) return
 
-    if (!demoEnabled || isSending || !key || !text) return
+    const history = messages
+      .filter(message => message.role === 'user' || message.role === 'model')
+      .slice(-8)
+      .map(message => ({
+        role: message.role,
+        text: message.text.slice(0, 4000),
+      }))
+    const turn = { role: 'user', text }
 
-    const conversation = [...messages, { role: 'user', text }]
-
-    setMessages(conversation)
+    setMessages(current => [...current, turn])
     setQuestion('')
     setError('')
     setIsSending(true)
 
     try {
-      const { askGemini } = await import('../data/portalChatDemo')
-      const history = conversation.filter(message => message.role !== 'greeting')
-      const reply = await askGemini(key, history)
-
-      if (!reply) {
-        setError('Gemini returned an empty reply. Try rephrasing your question.')
-        return
-      }
+      const result = await portalRequest('/customer/chat/', {
+        body: { messages: [...history, turn] },
+      })
+      const reply = result?.text?.trim()
+      if (!reply) throw new Error('EthiBot returned an empty reply. Please try again.')
 
       setMessages(current => [...current, { role: 'model', text: reply }])
     } catch (requestError) {
-      setError(
-        Number(requestError?.status) === 429
-          ? 'Gemini is rate-limiting requests. Check your quota in Google AI Studio.'
-          : 'Could not get a reply. Check your Gemini key and connection, then try again.',
-      )
+      setMessages(current => current.filter(message => message !== turn))
+      setQuestion(text)
+      setError(requestError.message || 'Could not reach EthiBot. Please try again.')
     } finally {
       setIsSending(false)
     }
@@ -565,9 +555,7 @@ export default function PortalChat() {
           </header>
 
           <p id="portal-chat-description" className="portal-chat__description">
-            {demoEnabled
-              ? 'Ask about the fictional invoices and service jobs in this demo.'
-              : 'The assistant is currently available in the local demo.'}
+            Ask about your invoices, outstanding balances and service jobs.
           </p>
 
           <div
@@ -601,41 +589,37 @@ export default function PortalChat() {
             )}
           </div>
 
-          {demoEnabled && (
-            <>
-              <form className="portal-chat__form" onSubmit={handleSubmit}>
-                <label>
-                  Your question
-                  <span className="portal-chat__input" data-value={question}>
-                    <textarea
-                      name="chat-question"
-                      placeholder="How much do I owe?"
-                      rows={1}
-                      maxLength={1000}
-                      value={question}
-                      disabled={isSending}
-                      onChange={event => setQuestion(event.target.value)}
-                      onKeyDown={event => {
-                        if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
-                        event.preventDefault()
-                        event.currentTarget.form?.requestSubmit()
-                      }}
-                    />
-                  </span>
-                </label>
+          <form className="portal-chat__form" onSubmit={handleSubmit}>
+            <label>
+              Your question
+              <span className="portal-chat__input" data-value={question}>
+                <textarea
+                  name="chat-question"
+                  placeholder="How much do I owe?"
+                  rows={1}
+                  maxLength={1000}
+                  value={question}
+                  disabled={isSending}
+                  onChange={event => setQuestion(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+                    event.preventDefault()
+                    event.currentTarget.form?.requestSubmit()
+                  }}
+                />
+              </span>
+            </label>
 
-                <button
-                  type="submit"
-                  className="portal-chat__send"
-                  disabled={isSending || !apiKey.trim() || !question.trim()}
-                >
-                  {isSending ? 'Sending…' : 'Send'}
-                </button>
+            <button
+              type="submit"
+              className="portal-chat__send"
+              disabled={isSending || !question.trim()}
+            >
+              {isSending ? 'Sending…' : 'Send'}
+            </button>
 
-                {error && <p role="alert">{error}</p>}
-              </form>
-            </>
-          )}
+            {error && <p role="alert">{error}</p>}
+          </form>
         </div>
       </dialog>
     </div>
