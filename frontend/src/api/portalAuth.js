@@ -52,6 +52,17 @@ function save(pair) {
 }
 function allowed(user) { return ['customer', 'service_requester'].includes(user?.role) }
 
+export async function registrationRegions(signal) {
+  const regions = await call('/auth/regions/', { signal })
+  if (!Array.isArray(regions) || regions.some(region =>
+    !Number.isSafeInteger(region?.id) || region.id <= 0 ||
+    typeof region.name !== 'string' || !region.name.trim()
+  ) || new Set(regions.map(region => region.id)).size !== regions.length) {
+    throw new Error('Invalid registration regions. Please try again.')
+  }
+  return [...regions].sort((a, b) => a.name.localeCompare(b.name))
+}
+
 export function register(payload) { return call('/auth/register/', {body: payload}) }
 function requireCurrent(version) {
   if (generation !== version) throw new Error('Your session has changed.')

@@ -6,13 +6,13 @@ import {
   UserCircleIcon, HeadsetIcon, SignOutIcon, XIcon,
   WhatsappLogoIcon, EnvelopeSimpleIcon, PhoneCallIcon, ArrowUpRightIcon,
 } from '@phosphor-icons/react'
-import { CustomerFeed } from '../api/customerFeed'
+import { CustomerFeed } from '../api/customerFeedContext'
 import './CustomerNavbar.css'
 
 
 // Frontend destinations, not Django API endpoints.
 // Enable each destination only after its page is connected to your router.
-export const CUSTOMER_NAV_ITEMS = [
+const CUSTOMER_NAV_ITEMS = [
   { id: 'overview', label: 'Overview', to: '/dashboard', icon: SquaresFourIcon, end: true },
   { id: 'equipment', label: 'My equipment', to: '/equipment', icon: TruckIcon },
   { id: 'services', label: 'Service jobs', to: '/services', icon: WrenchIcon },

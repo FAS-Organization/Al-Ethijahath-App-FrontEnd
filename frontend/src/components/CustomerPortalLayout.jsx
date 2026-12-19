@@ -1,7 +1,7 @@
 import { useContext, useLayoutEffect, useRef } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { BellIcon, LightningIcon } from '@phosphor-icons/react'
-import { CustomerFeed } from '../api/customerFeed'
+import { CustomerFeed } from '../api/customerFeedContext'
 import CustomerNavbar from './CustomerNavbar'
 import PortalChat from './PortalChat'
 import PortalThemeToggle from './PortalThemeToggle'

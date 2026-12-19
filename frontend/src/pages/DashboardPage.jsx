@@ -25,7 +25,7 @@ import {
 } from 'recharts'
 
 import { Link, useNavigate, useOutletContext } from 'react-router-dom'
-import { CustomerFeed } from '../api/customerFeed'
+import { CustomerFeed } from '../api/customerFeedContext'
 import { downloadDocument, portalRequest } from '../api/portalAuth'
 import './DashboardPage.css'
 

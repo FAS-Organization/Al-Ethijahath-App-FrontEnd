@@ -14,7 +14,7 @@ import {
 
 import DateRangeFilter from '../components/DateRangeFilter'
 import { inDateRange } from '../utils/dateRange'
-import { CustomerFeed } from '../api/customerFeed'
+import { CustomerFeed } from '../api/customerFeedContext'
 import './NotificationsPage.css'
 
 const PAGE_SIZE = 8

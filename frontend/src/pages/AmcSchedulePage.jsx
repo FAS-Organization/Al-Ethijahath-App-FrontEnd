@@ -17,7 +17,7 @@ import {
 
 import { useContext } from 'react'
 import { useLocation } from 'react-router-dom'
-import { CustomerFeed } from '../api/customerFeed'
+import { CustomerFeed } from '../api/customerFeedContext'
 import { portalRequest, downloadServiceDocument } from '../api/portalAuth'
 
 import './AmcSchedulePage.css'

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   EyeIcon,
   EyeSlashIcon,
@@ -9,6 +9,7 @@ import {
   GlobeIcon,
   WhatsappLogoIcon,
 } from '@phosphor-icons/react'
+import { registrationRegions } from '../api/portalAuth'
 import PortalThemeToggle from '../components/PortalThemeToggle'
 import './SignupPage.css'
 
@@ -22,14 +23,6 @@ const signupFields = [
   ['region', 'Region', 'select', 'address-level1'],
 ]
 
-const regions = [
-  'Dammam',
-  'Jeddah',
-  'Riyadh',
-].filter((region, index, list) =>
-  list.indexOf(region) === index
-).sort((a, b) => a.localeCompare(b))
-
 const loginFields = [
   ['email', 'Email address', 'email', 'username'],
   ['password', 'Password', 'password', 'current-password'],
@@ -41,6 +34,8 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
   const [errors, setErrors] = useState({})
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
+  const [regionLoad, setRegionLoad] = useState({ status: 'loading', items: [] })
+  const [regionAttempt, setRegionAttempt] = useState(0)
 
   const headingRef = useRef(null)
   const switchingRef = useRef(false)
@@ -110,10 +105,43 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
 
   const isLogin = mode === 'login'
   const fields = isLogin ? loginFields : signupFields
+  const regions = regionLoad.items
+  const regionAvailable = regionLoad.status === 'ready' && regions.length > 0
+  const regionPlaceholder = regionLoad.status === 'loading'
+    ? 'Loading regions…'
+    : regionLoad.status === 'error'
+      ? 'Could not load regions'
+      : regions.length ? 'Select a region' : 'No regions available'
+
+  useEffect(() => {
+    if (isLogin) return
+    let active = true
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 10000)
+    registrationRegions(controller.signal)
+      .then(items => {
+        if (active) setRegionLoad({ status: 'ready', items })
+      })
+      .catch(() => {
+        if (active) setRegionLoad({ status: 'error', items: [] })
+      })
+      .finally(() => clearTimeout(timeout))
+    return () => {
+      active = false
+      clearTimeout(timeout)
+      controller.abort()
+    }
+  }, [isLogin, regionAttempt])
+
+  function reloadRegions() {
+    setRegionLoad({ status: 'loading', items: [] })
+    setRegionAttempt(attempt => attempt + 1)
+  }
 
   function switchMode() {
     if (busy) return
 
+    if (isLogin) reloadRegions()
     switchingRef.current = true
 
     setMode(old => (old === 'signup' ? 'login' : 'signup'))
@@ -150,11 +178,12 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
   async function submit(event) {
     event.preventDefault()
 
-    if (busy) return
+    if (busy || (!isLogin && !regionAvailable)) return
 
     const form = event.currentTarget
     const values = Object.fromEntries(new FormData(form))
     const next = {}
+    const selectedRegion = regions.find(region => String(region.id) === values.region)
 
     fields.forEach(([name, label]) => {
       const value = values[name] ?? ''
@@ -171,6 +200,7 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
     }
 
     if (!isLogin) {
+      if (!selectedRegion) next.region = 'Select your region.'
       if (values.phone) {
         const phone = values.phone.trim()
         const digits = phone.replace(/\D/g, '')
@@ -230,6 +260,8 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
       payload.fullName = payload.fullName.trim()
       payload.companyName = payload.companyName.trim()
       payload.phone = payload.phone.trim()
+      payload.regionId = selectedRegion.id
+      delete payload.region
     }
 
     setBusy(true)
@@ -246,6 +278,10 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
           : (result?.message || 'Your account request is awaiting approval.')
       )
     } catch (error) {
+      if (!isLogin && error.fields?.regionId) {
+        reloadRegions()
+        setErrors(old => ({ ...old, region: 'Choose an available region.' }))
+      }
       setStatus(
         error instanceof Error
           ? error.message
@@ -392,6 +428,8 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
                         name === 'password'
                       ) {
                         descriptionId = 'password-hint'
+                      } else if (name === 'region' && !regionAvailable) {
+                        descriptionId = 'region-help'
                       } else if (name === 'phone') {
                         descriptionId = 'phone-hint'
                       }
@@ -416,21 +454,22 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
                                 autoComplete={autoComplete}
                                 aria-label="Region"
                                 required
-                                disabled={busy}
+                                disabled={busy || !regionAvailable}
+                                key={regionAttempt}
                                 defaultValue=""
                                 aria-invalid={Boolean(error)}
                                 aria-describedby={descriptionId}
                                 onChange={() => clearFieldError(name)}
                               >
                                 <option value="" disabled>
-                                  Select a region
+                                  {regionPlaceholder}
                                 </option>
 
                                 {regions.map(region => (
-                                <option key={region} value={region}>
-                                  {region}
-                                </option>
-                              ))}
+                                  <option key={region.id} value={region.id}>
+                                    {region.name}
+                                  </option>
+                                ))}
                               </select>
                             ) : (
                               <input
@@ -490,6 +529,18 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
                             )}
                           </div>
 
+                          {name === 'region' && !regionAvailable && (
+                            <p className="auth-switch-text" id="region-help" role="status">
+                              {regionLoad.status === 'loading'
+                                ? 'Loading available regions.'
+                                : regionLoad.status === 'error'
+                                  ? 'Could not load registration regions.'
+                                  : 'No registration regions are currently available.'}
+                              {regionLoad.status !== 'loading' && (
+                                <> <button type="button" disabled={busy} onClick={reloadRegions}>Retry</button></>
+                              )}
+                            </p>
+                          )}
                           {error ? (
                             <p
                               className="field-error"
@@ -521,7 +572,7 @@ export default function SignupPage({ onRegister, onLogin, theme = 'light', onTog
 
                   <button
                     className="submit-button"
-                    disabled={busy}
+                    disabled={busy || (!isLogin && !regionAvailable)}
                     type="submit"
                     style={{ animationDelay: `${55 + fields.length * 20}ms` }}
                   >

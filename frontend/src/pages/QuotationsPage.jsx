@@ -13,7 +13,7 @@ import {
 } from '@phosphor-icons/react'
 import DateRangeFilter from '../components/DateRangeFilter'
 import { inDateRange } from '../utils/dateRange'
-import { CustomerFeed } from '../api/customerFeed'
+import { CustomerFeed } from '../api/customerFeedContext'
 import { portalRequest, downloadServiceDocument } from '../api/portalAuth'
 
 import './QuotationsPage.css'

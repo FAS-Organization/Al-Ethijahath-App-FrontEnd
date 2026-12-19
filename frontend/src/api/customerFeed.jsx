@@ -1,8 +1,8 @@
-import { createContext, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { currentUser, portalRequest } from './portalAuth'
 
-export const CustomerFeed = createContext(null)
+import { CustomerFeed } from './customerFeedContext'
 
 export function CustomerFeedProvider({ user, children }) {
   const { pathname } = useLocation()
