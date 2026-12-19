@@ -90,7 +90,9 @@ function NotificationCard({ item, onRead, now }) {
           <h3>
             <Link
               to={item.category === 'quotations' && item.reference
-                ? '/quotations?number=' + encodeURIComponent(item.reference)
+                ? (/^\/quotations\?quotation=\d+$/.test(item.destination_path)
+                  ? item.destination_path
+                  : '/quotations?number=' + encodeURIComponent(item.reference))
                 : item.category === 'billing' && item.reference
                   ? '/billing?number=' + encodeURIComponent(item.reference)
                   : item.event_type === 'rental_decision'

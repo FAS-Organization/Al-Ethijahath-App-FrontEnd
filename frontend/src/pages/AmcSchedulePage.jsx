@@ -1,3 +1,4 @@
+import { coverageVisit, displayStatus, isFutureVisit, isUpcomingOrActive } from './visitDisplay'
 import { scheduleLink } from './scheduleLink'
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
@@ -35,6 +36,7 @@ const MONTH_LONG = Array.from({ length: 12 }, (_, i) =>
 
 const APPOINTMENT_STATUS = {
   planned: 'Planned',
+  ended: 'Visit ended',
   confirmed: 'Confirmed',
   in_progress: 'In progress',
   completed: 'Completed',
@@ -240,13 +242,6 @@ function ActionButton({ children, available = true, onClick, title }) {
   )
 }
 
-function isUpcoming(appointment, now) {
-  return (
-    ['planned', 'confirmed', 'in_progress'].includes(appointment.status) &&
-    parse(appointment.scheduled_end) >= now
-  )
-}
-
 // ---------- Shared building blocks ----------
 
 function Tabs({ tabs, value, onChange, label }) {
@@ -379,7 +374,7 @@ function CurrentContract({ contract, rows, stats, handlers }) {
           <dd>{stats.overdue}</dd>
         </div>
         <div className="sc-stat">
-          <dt>Visits scheduled</dt>
+          <dt>Scheduled or active</dt>
           <dd>{stats.visits}</dd>
         </div>
       </dl>
@@ -468,7 +463,7 @@ function CurrentContract({ contract, rows, stats, handlers }) {
                         available={Boolean(handlers.onOpenAppointment)}
                         onClick={() => handlers.onOpenAppointment?.(row.visit)}
                       >
-                        Scheduled visit
+                        {displayStatus(row.visit) === 'in_progress' ? 'Active visit' : 'Scheduled visit'}
                       </ActionButton>
                     )}
                   </div>
@@ -643,7 +638,7 @@ function AppointmentCard({ appointment, equipment, site, request, eligible, hand
           <div className="sc-badges">
             <Badge status="accent">{PURPOSE[appointment.purpose]}</Badge>
             <Badge status="muted">{appointment.is_amc ? 'AMC' : 'Non-AMC'}</Badge>
-            <Badge status={appointment.status}>{APPOINTMENT_STATUS[appointment.status]}</Badge>
+            <Badge status={displayStatus(appointment)}>{APPOINTMENT_STATUS[displayStatus(appointment)]}</Badge>
           </div>
         </div>
 
@@ -903,7 +898,7 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
   const stats = [
     { label: 'Machines serviced', value: new Set(completed.map(a => a.equipment_id)).size, icon: TruckIcon },
     { label: 'Completed services', value: completed.length, icon: CheckCircleIcon },
-    { label: 'Pending services', value: rows.filter(a => PENDING_STATUSES.includes(a.status)).length, icon: CalendarBlankIcon },
+    { label: 'Pending services', value: rows.filter(a => !a.has_ended && PENDING_STATUSES.includes(a.status)).length, icon: CalendarBlankIcon },
     { label: 'Outside AMC', value: rows.filter(a => !a.is_amc && a.status !== 'cancelled').length, icon: WarningCircleIcon },
     { label: 'Repairs completed', value: completed.filter(a => a.purpose === 'repair').length, icon: WrenchIcon },
   ]
@@ -1129,7 +1124,7 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
                                 </Badge>
                               </td>
                               <td>
-                                <Badge status={a.status}>{APPOINTMENT_STATUS[a.status]}</Badge>
+                                <Badge status={displayStatus(a)}>{APPOINTMENT_STATUS[displayStatus(a)]}</Badge>
                               </td>
                               <td>
                                 <div className="sc-cell-actions">
@@ -1265,7 +1260,7 @@ function ScheduleContent({ data, handlers }) {
   const [query, setQuery] = useState('')
   const [contractStatus, setContractStatus] = useState('all')
   const [contractSite, setContractSite] = useState('all')
-  const [view, setView] = useState(target && !isUpcoming(target, now) ? 'past' : 'upcoming')
+  const [view, setView] = useState(target && !isUpcomingOrActive(target, now) ? 'past' : 'upcoming')
   const visitSegmentsRef = useSegmentHighlight(view, tab === 'schedule')
   const [siteFilter, setSiteFilter] = useState('all')
   const [equipmentFilter, setEquipmentFilter] = useState('all')
@@ -1303,15 +1298,8 @@ function ScheduleContent({ data, handlers }) {
 
   const currentCoverages = data.coverages.filter(isCurrent)
 
-  function upcomingVisitFor(coverage) {
-    return appointments
-      .filter(
-        a =>
-          a.amc_coverage_id === coverage.id && a.purpose === 'maintenance' &&
-          ['planned', 'confirmed'].includes(a.status) &&
-          parse(a.scheduled_start) > now
-      )
-      .sort((a, b) => parse(a.scheduled_start) - parse(b.scheduled_start))[0]
+  function coverageVisitFor(coverage) {
+    return coverageVisit(appointments, coverage.id, now)
   }
 
   function latestRequest(appointmentId) {
@@ -1323,14 +1311,14 @@ function ScheduleContent({ data, handlers }) {
   function isEligible(appointment) {
     return (
       (appointment.can_reschedule || appointment.reschedule) &&
-      ['planned', 'confirmed'].includes(appointment.status) &&
-      parse(appointment.scheduled_start) > now &&
+      isFutureVisit(appointment, now) &&
       !requests.some(r => r.appointment_id === appointment.id && OPEN_REQUEST.includes(r.status))
     )
   }
 
   function dueNote(coverage) {
-    const visit = upcomingVisitFor(coverage)
+    const visit = coverageVisitFor(coverage)
+    if (visit && displayStatus(visit) === 'in_progress') return `Visit ${visit.reference} is in progress.`
     const related = data.related_services.find(service => service.amc_coverage_id === coverage.id &&
       !['completed', 'cancelled', 'closed'].includes(service.status))
     const overdue = Boolean(coverage.next_service_due_date && coverage.next_service_due_date < today)
@@ -1356,8 +1344,11 @@ function ScheduleContent({ data, handlers }) {
         const equipment = equipmentById.get(coverage.equipment_id)
         const current = contract?.status === 'active' && isCurrent(coverage)
         const overdue = current && Boolean(coverage.next_service_due_date && coverage.next_service_due_date < today)
-        const visit = current ? upcomingVisitFor(coverage) : null
-        const state = overdue
+        const visit = current ? coverageVisitFor(coverage) : null
+        const active = visit && displayStatus(visit) === 'in_progress'
+        const state = active
+          ? { tone: 'visit', label: 'In progress' }
+          : overdue
           ? { tone: 'accent', label: 'Overdue' }
           : visit
             ? { tone: 'visit', label: 'Visit scheduled' }
@@ -1384,7 +1375,7 @@ function ScheduleContent({ data, handlers }) {
     contracts: contracts.filter(c => c.status === 'active').length,
     covered: new Set(currentCoverages.map(c => c.equipment_id)).size,
     visits: appointments.filter(
-      a => ['planned', 'confirmed'].includes(a.status) && parse(a.scheduled_start) > now
+      a => isFutureVisit(a, now)
     ).length,
     open: requests.filter(r => OPEN_REQUEST.includes(r.status)).length,
   }
@@ -1433,13 +1424,13 @@ function ScheduleContent({ data, handlers }) {
   // ----- Appointment filtering -----
   const visibleAppointments = appointments
     .filter(a => {
-      const upcoming = isUpcoming(a, now)
+      const upcoming = isUpcomingOrActive(a, now)
       if (view === 'upcoming' && !upcoming) return false
       if (view === 'past' && upcoming) return false
       if (siteFilter !== 'all' && String(a.site_id) !== siteFilter) return false
       if (equipmentFilter !== 'all' && String(a.equipment_id) !== equipmentFilter) return false
       if (purposeFilter !== 'all' && a.purpose !== purposeFilter) return false
-      if (statusFilter !== 'all' && a.status !== statusFilter) return false
+      if (statusFilter !== 'all' && displayStatus(a) !== statusFilter) return false
       return true
     })
     .sort((a, b) =>
@@ -1451,7 +1442,7 @@ function ScheduleContent({ data, handlers }) {
   const dueWithoutVisit =
     view !== 'past' && purposeFilter === 'all' && statusFilter === 'all'
       ? currentCoverages
-          .filter(coverage => !upcomingVisitFor(coverage))
+          .filter(coverage => !coverageVisitFor(coverage))
           .filter(coverage => equipmentFilter === 'all' || String(coverage.equipment_id) === equipmentFilter)
           .filter(coverage => {
             const equipment = equipmentById.get(coverage.equipment_id)
@@ -1674,7 +1665,7 @@ function ScheduleContent({ data, handlers }) {
           <div className="sc-toolbar">
             <div ref={visitSegmentsRef} className="sc-segments" role="group" aria-label="Show visits">
               {[
-                ['upcoming', 'Upcoming'],
+                ['upcoming', 'Upcoming & active'],
                 ['past', 'Past'],
                 ['all', 'All'],
               ].map(([value, label]) => (

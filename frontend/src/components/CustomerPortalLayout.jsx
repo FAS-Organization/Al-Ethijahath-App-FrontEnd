@@ -39,7 +39,7 @@ export default function CustomerPortalLayout({ theme, onToggleTheme, serviceOnly
   return (
     <>
       <CustomerNavbar
-        companyName={user.email}
+        companyName={user.company_name || user.email}
         customerName={user.name || user.email}
         theme={theme}
         enabledPages={serviceOnly ? ['services'] : undefined}

@@ -32,7 +32,7 @@ import {
 } from '@phosphor-icons/react'
 
 import CompanyAvatar from '../components/CompanyAvatar'
-import { portalRequest, changePassword, updateContactName } from '../api/portalAuth'
+import { portalRequest, changePassword, updateContactName, updateCompanyName } from '../api/portalAuth'
 import './ServicesPage.css'
 import './AccountPage.css'
 
@@ -1759,6 +1759,7 @@ export default function AccountPage({ onSignOut }) {
   async function saveCompany(values) {
     const saved = await portalRequest('/customer/profile/', { method: 'PATCH', body: values })
     const field = Object.keys(values)[0]
+    if (field === 'name') updateCompanyName(account.contact.email, saved.name)
     setAccount(old => ({ ...old, company: { ...old.company, [field]: saved[field] } }))
   }
 

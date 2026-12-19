@@ -167,6 +167,12 @@ async function restoreSession() {
     else throw error
   }
 }
+export function updateCompanyName(email, companyName) {
+  if (activeUser?.email === email && activeUser.role === 'customer') {
+    publish({ ...activeUser, company_name: companyName })
+  }
+}
+
 export function updateContactName(email, name) {
   if (activeUser?.email === email) publish({ ...activeUser, name })
 }

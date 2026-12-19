@@ -160,3 +160,13 @@ test('server logout has a bounded timeout while the device stays signed out', as
   await pending
   assert.match(auth.currentLogoutNotice(), /could not confirm/)
 })
+
+test('company edits update the active sidebar identity only for the matching owner', async () => {
+  const auth = await setup(() => reply(tokens('alice', { ...alice, company_name: 'Original' })))
+  await auth.login({})
+  auth.updateCompanyName(bob.email, 'Other company')
+  assert.equal(auth.currentUser().company_name, 'Original')
+  auth.updateCompanyName(alice.email, 'Renamed')
+  assert.equal(auth.currentUser().company_name, 'Renamed')
+  assert.equal(auth.currentUser().email, alice.email)
+})
