@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CaretRightIcon, RobotIcon, XIcon } from '@phosphor-icons/react'
 import { portalRequest } from '../api/portalAuth'
 import PortalChatRobot from './PortalChatRobot'
@@ -24,6 +24,13 @@ const LANDING_LINES = [
   'My wings needed that break.',
 ]
 
+function chatError(error) {
+  if (error.status === 429) return 'Too many questions. Please wait a moment before retrying.'
+  if (error.status === 400) return 'Please edit your question and try again.'
+  if (error instanceof TypeError) return 'Couldn’t connect. Check your connection and try again.'
+  return 'EthiBot couldn’t answer right now. Please try again.'
+}
+
 export default function PortalChat() {
   const launcherRef = useRef(null)
   const dragRef = useRef(null)
@@ -38,7 +45,13 @@ export default function PortalChat() {
   const [question, setQuestion] = useState('')
   const [messages, setMessages] = useState([])
   const [isSending, setIsSending] = useState(false)
-  const [error, setError] = useState('')
+  const [failed, setFailed] = useState(null)
+  const [hasNewReply, setHasNewReply] = useState(false)
+  const inputRef = useRef(null)
+  const sendingRef = useRef(false)
+  const followRef = useRef(true)
+  const nextId = useRef(1)
+  const arrival = useRef(null)
 
   useEffect(() => () => {
     const drag = dragRef.current
@@ -46,16 +59,39 @@ export default function PortalChat() {
     drag?.flaps?.forEach(animation => animation.cancel())
   }, [])
 
+  const expression = isSending ? 'thinking' : failed ? 'concerned' : 'smile'
 
+  function revealLatest(log, smooth) {
+    const last = log.lastElementChild
+    if (!last) return
+    // Keep the first line of a long answer in view.
+    const top = Math.min(log.scrollHeight - log.clientHeight,
+      log.scrollTop + last.getBoundingClientRect().top - log.getBoundingClientRect().top - 3)
+    log.scrollTo({ top, behavior: smooth ? 'smooth' : 'instant' })
+  }
 
-  const expression = isSending ? 'thinking' : error ? 'concerned' : 'smile'
-
-
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const log = logRef.current
-    if (log) log.scrollTop = log.scrollHeight
-  }, [messages, isSending])
+    const kind = arrival.current
+    if (!log || !kind || !dialogRef.current?.open) return
+    arrival.current = null
+    const last = log.lastElementChild
+    if (followRef.current) revealLatest(log, kind === 'model')
+    if (kind === 'model') {
+      const head = companionRef.current?.querySelector('.portal-chat__companion-side .portal-chat__robot-head')
+      head?.animate?.([{ rotate: '0deg' }, { rotate: '5deg' }, { rotate: '0deg' }],
+        { duration: 300, easing: 'ease-in-out' })
+    }
+    const bubble = isSending ? last?.previousElementSibling : last
+    if (bubble && kind !== 'retry' && kind !== 'error') {
+      // Animate only the new turn, never the transcript when reopening.
+      const offset = kind === 'user' ? '3px' : '-3px'
+      bubble.animate?.([
+        { opacity: 0.5, transform: 'translate(' + offset + ', 6px) scale(.99)' },
+        { opacity: 1, transform: 'none' },
+      ], { duration: kind === 'user' ? 180 : 220, easing: 'ease-out' })
+    }
+  }, [messages, isSending, failed])
 
   useEffect(() => {
     const topbar = document.querySelector('.portal-topbar')
@@ -327,22 +363,23 @@ export default function PortalChat() {
 
     setLandingReaction(null)
 
-    const previousGreeting = messages.findLast(message => message.role === 'greeting')?.text
-    const choices = CHAT_GREETINGS.filter(text => text !== previousGreeting)
-    const greeting = {
-      role: 'greeting',
-      text: choices[Math.floor(Math.random() * choices.length)],
+    if (!messages.length) {
+      const text = CHAT_GREETINGS[Math.floor(Math.random() * CHAT_GREETINGS.length)]
+      arrival.current = 'greeting'
+      setMessages([{ id: 0, role: 'greeting', text }])
     }
-
-    setMessages(current => current.at(-1)?.role === 'greeting'
-      ? [...current.slice(0, -1), greeting]
-      : [...current, greeting],
-    )
 
     resetChatGaze()
     companion?.removeAttribute('data-hover-turn')
     companion?.removeAttribute('data-waving')
     dialog.showModal()
+    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      inputRef.current?.focus({ preventScroll: true })
+    }
+    if (arrival.current && messages.length) {
+      if (followRef.current) revealLatest(logRef.current, false)
+      arrival.current = null
+    }
 
     if (start && companion) {
       const end = companion.getBoundingClientRect()
@@ -365,6 +402,7 @@ export default function PortalChat() {
 
     function finishClose() {
       dialog.close()
+      launcherRef.current?.focus({ preventScroll: true })
       dialog.removeAttribute('data-closing')
     }
 
@@ -387,40 +425,59 @@ export default function PortalChat() {
     }, finishClose)
   }
 
-  async function handleSubmit(event) {
+  function handleSubmit(event) {
     event.preventDefault()
     const text = question.trim()
-    if (isSending || !text) return
-
-    const history = messages
-      .filter(message => message.role === 'user' || message.role === 'model')
-      .slice(-8)
-      .map(message => ({
-        role: message.role,
-        text: message.text.slice(0, 4000),
-      }))
-    const turn = { role: 'user', text }
-
-    setMessages(current => [...current, turn])
+    if (!text || sendingRef.current) return
     setQuestion('')
-    setError('')
+    sendQuestion({ id: nextId.current++, role: 'user', text })
+  }
+
+  async function sendQuestion(turn, retry = false) {
+    if (sendingRef.current) return
+    sendingRef.current = true
+    const history = messages
+      .filter(message => message.role !== 'greeting' && message.id !== failed?.id)
+      .slice(-8)
+      .map(({ role, text }) => ({ role, text: text.slice(0, 4000) }))
+
+    followRef.current = true
+    arrival.current = retry ? 'retry' : 'user'
+    setHasNewReply(false)
+    if (!retry) {
+      setMessages(current => [...current.filter(item => item.id !== failed?.id), turn])
+    }
+    setFailed(null)
     setIsSending(true)
+    inputRef.current?.focus({ preventScroll: true })
 
     try {
       const result = await portalRequest('/customer/chat/', {
-        body: { messages: [...history, turn] },
+        body: { messages: [...history, { role: 'user', text: turn.text }] },
       })
       const reply = result?.text?.trim()
-      if (!reply) throw new Error('EthiBot returned an empty reply. Please try again.')
-
-      setMessages(current => [...current, { role: 'model', text: reply }])
-    } catch (requestError) {
-      setMessages(current => current.filter(message => message !== turn))
-      setQuestion(text)
-      setError(requestError.message || 'Could not reach EthiBot. Please try again.')
+      if (!reply) throw new Error('Empty reply')
+      const answer = { id: nextId.current++, role: 'model', text: reply }
+      arrival.current = 'model'
+      setHasNewReply(!followRef.current)
+      setMessages(current => [...current, answer])
+    } catch (error) {
+      arrival.current = 'error'
+      setHasNewReply(!followRef.current)
+      setFailed({ ...turn, reason: chatError(error) })
     } finally {
+      sendingRef.current = false
       setIsSending(false)
     }
+  }
+
+  function editFailed() {
+    if (question || sendingRef.current) return
+    setQuestion(failed.text)
+    setMessages(current => current.filter(item => item.id !== failed.id))
+    setFailed(null)
+    setHasNewReply(false)
+    inputRef.current?.focus({ preventScroll: true })
   }
 
   return (
@@ -561,12 +618,17 @@ export default function PortalChat() {
           <div
             ref={logRef}
             className="portal-chat__messages"
+            onScroll={event => {
+              const log = event.currentTarget
+              followRef.current = log.scrollHeight - log.clientHeight - log.scrollTop < 40
+              if (followRef.current) setHasNewReply(false)
+            }}
             role="log"
             aria-label="Chat messages"
           >
-            {messages.map(({ role, text }, index) => (
+            {messages.map(({ id, role, text }) => (
               <div
-                key={index}
+                key={id}
                 className={
                   role === 'user'
                     ? 'portal-chat__message portal-chat__message--user'
@@ -579,15 +641,31 @@ export default function PortalChat() {
                 </p>
               </div>
             ))}
+            {failed && (
+              <div className="portal-chat__failure">
+                <span role="alert">{failed.reason}</span>
+                <button type="button" onClick={() => sendQuestion(failed, true)}>Retry</button>
+                <button type="button" disabled={Boolean(question)} onClick={editFailed}>Edit</button>
+              </div>
+            )}
             {isSending && (
               <div className="portal-chat__message portal-chat__typing" role="status">
-                <span className="portal-chat__sr-only">EthiBot is typing</span>
+                <span className="portal-chat__sr-only">EthiBot is thinking</span>
                 <span aria-hidden="true" />
                 <span aria-hidden="true" />
                 <span aria-hidden="true" />
               </div>
             )}
           </div>
+
+          {hasNewReply && (
+            <button type="button" className="portal-chat__latest" onClick={() => {
+              revealLatest(logRef.current, true)
+              setHasNewReply(false)
+            }}>
+              ↓ {failed ? 'View error' : 'New message'}
+            </button>
+          )}
 
           <form className="portal-chat__form" onSubmit={handleSubmit}>
             <label>
@@ -599,7 +677,7 @@ export default function PortalChat() {
                   rows={1}
                   maxLength={1000}
                   value={question}
-                  disabled={isSending}
+                  ref={inputRef}
                   onChange={event => setQuestion(event.target.value)}
                   onKeyDown={event => {
                     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
@@ -615,10 +693,8 @@ export default function PortalChat() {
               className="portal-chat__send"
               disabled={isSending || !question.trim()}
             >
-              {isSending ? 'Sending…' : 'Send'}
+              Send
             </button>
-
-            {error && <p role="alert">{error}</p>}
           </form>
         </div>
       </dialog>
