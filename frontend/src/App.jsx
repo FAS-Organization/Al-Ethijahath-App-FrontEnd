@@ -9,22 +9,23 @@ import {
   useLocation,
 } from 'react-router-dom'
 
-import { useEffect, useSyncExternalStore, useState } from 'react'
+import { lazy, Suspense, useEffect, useSyncExternalStore, useState } from 'react'
 import ErrorBoundary from './components/ErrorBoundary'
 import ErrorPage, { ErrorPreviewPage } from './components/ErrorPage'
-import CustomerPortalLayout from './components/CustomerPortalLayout'
-
-import NotificationsPage from './pages/NotificationsPage'
 import SignupPage from './pages/SignupPage'
-import DashboardPage from './pages/DashboardPage'
-import EquipmentPage from './pages/EquipmentPage'
-import QuotationsPage from './pages/QuotationsPage'
-import AmcSchedulePage from './pages/AmcSchedulePage'
-import ServicesPage from './pages/ServicesPage'
-import InvoicesPage from './pages/InvoicesPage'
-import ExtraServicesPage from './pages/ExtraServicesPage'
-import DocumentsPage from './pages/DocumentsPage'
-import AccountPage from './pages/AccountPage'
+
+const CustomerPortalLayout = lazy(() => import('./components/CustomerPortalLayout'))
+
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage'))
+const DashboardPage = lazy(() => import('./pages/DashboardPage'))
+const EquipmentPage = lazy(() => import('./pages/EquipmentPage'))
+const QuotationsPage = lazy(() => import('./pages/QuotationsPage'))
+const AmcSchedulePage = lazy(() => import('./pages/AmcSchedulePage'))
+const ServicesPage = lazy(() => import('./pages/ServicesPage'))
+const InvoicesPage = lazy(() => import('./pages/InvoicesPage'))
+const ExtraServicesPage = lazy(() => import('./pages/ExtraServicesPage'))
+const DocumentsPage = lazy(() => import('./pages/DocumentsPage'))
+const AccountPage = lazy(() => import('./pages/AccountPage'))
 
 
 const THEME_KEY = 'ethijahath-dashboard-theme'
@@ -132,7 +133,9 @@ export default function App() {
   return (
     <BrowserRouter>
       <CustomerFeedProvider key={user?.email || 'signed-out'} user={user}>
-        <AppRoutes />
+        <Suspense fallback={<main role="status">Opening your portal…</main>}>
+          <AppRoutes />
+        </Suspense>
       </CustomerFeedProvider>
     </BrowserRouter>
   )

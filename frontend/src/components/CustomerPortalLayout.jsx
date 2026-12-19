@@ -1,10 +1,12 @@
-import { useContext, useLayoutEffect, useRef } from 'react'
+import { Suspense, useContext, useLayoutEffect, useRef } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { BellIcon, LightningIcon } from '@phosphor-icons/react'
 import { CustomerFeed } from '../api/customerFeedContext'
 import CustomerNavbar from './CustomerNavbar'
 import PortalChat from './PortalChat'
 import PortalThemeToggle from './PortalThemeToggle'
+// Shared top bar styles are needed on direct links to every portal page.
+import '../pages/DashboardPage.css'
 
 export default function CustomerPortalLayout({ theme, onToggleTheme, serviceOnly = false, onSignOut, user }) {
   const { pathname } = useLocation()
@@ -79,7 +81,9 @@ export default function CustomerPortalLayout({ theme, onToggleTheme, serviceOnly
       </CustomerNavbar>
 
       <div className="ae-nav-content">
-        <Outlet context={{ theme }} />
+        <Suspense fallback={<div role="status">Loading page…</div>}>
+          <Outlet context={{ theme }} />
+        </Suspense>
       </div>
 
       {!serviceOnly && <PortalChat />}
