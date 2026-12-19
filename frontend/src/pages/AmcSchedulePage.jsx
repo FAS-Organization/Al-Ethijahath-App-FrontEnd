@@ -1,3 +1,4 @@
+import { scheduleLink } from './scheduleLink'
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import {
@@ -1255,13 +1256,12 @@ function ScheduleContent({ data, handlers }) {
   const feed = useContext(CustomerFeed)
   const { search } = useLocation()
   const params = new URLSearchParams(search)
-  const target = data.appointments.find(a => a.id === Number(params.get('appointment') || params.get('reschedule')))
-  const [tab, setTab] = useState(params.has('request') ? 'requests' : target ? 'schedule' : params.get('tab') === 'monthly' ? 'monthly' : 'contracts')
+  const { target, tab: initialTab, requestId, message: linkMessage } = scheduleLink(search, data.appointments, handlers.requests)
+  const [tab, setTab] = useState(initialTab)
   useEffect(() => {
-    const requestId = new URLSearchParams(search).get('request')
     if (requestId) document.getElementById('request-' + requestId)?.scrollIntoView({ block: 'center' })
     if (target) document.getElementById('visit-' + target.id)?.scrollIntoView({ block: 'center' })
-  }, [target, search])
+  }, [target, requestId, search])
   const [query, setQuery] = useState('')
   const [contractStatus, setContractStatus] = useState('all')
   const [contractSite, setContractSite] = useState('all')
@@ -1277,7 +1277,7 @@ function ScheduleContent({ data, handlers }) {
   const [rescheduleId, setRescheduleId] = useState(() =>
     target && params.has('reschedule') && isEligible(target) ? target.id : null
   )
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState(linkMessage)
   const [busy, setBusy] = useState(false)
 
   // Customers never see internal draft contracts.
