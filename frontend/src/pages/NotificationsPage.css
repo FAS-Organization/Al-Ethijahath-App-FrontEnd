@@ -403,12 +403,10 @@ body:has(.np-page) {
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .np-tab,
-  .np-tab-icon,
-  .np-tab-count {
-    transition: background-color 160ms ease, color 160ms ease;
-  }
+.np-tab,
+.np-tab-icon,
+.np-tab-count {
+  transition: background-color 160ms ease, color 160ms ease;
 }
 
 .np-filters {

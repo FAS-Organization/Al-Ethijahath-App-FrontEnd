@@ -1891,31 +1891,6 @@ body:has(.sc-page) {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sc-main *,
-  .sc-main *::before,
-  .sc-main *::after,
-  .sc-dialog,
-  .sc-dialog::backdrop {
-    animation: none !important;
-  }
-
-  .sc-main *:not(.sc-summary-item, .sc-summary-icon),
-  .sc-main :not(.sc-segments, .sc-months)::before,
-  .sc-main *::after,
-  .sc-dialog,
-  .sc-dialog::backdrop {
-    transition: none !important;
-  }
-
-  .sc-card:hover,
-  .sc-appointment:hover,
-  .sc-machine:hover,
-  .sc-cell-actions .sc-action:hover {
-    transform: none !important;
-  }
-}
-
 @media (forced-colors: active) {
   .sc-segment[aria-pressed='true'],
   .sc-month[aria-pressed='true'],

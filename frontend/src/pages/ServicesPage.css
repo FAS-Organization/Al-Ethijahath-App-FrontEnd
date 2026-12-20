@@ -1370,27 +1370,6 @@ body:has(.sv-page) {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sv-main *:not(
-    .sv-step--done .sv-step-dot,
-    .sv-step--done .sv-step-dot > svg,
-    .sv-step-ring path,
-    .ac-sharing-form,
-    .ac-sharing-form *
-  ) {
-    animation: none !important;
-  }
-
-  .sv-main *:not(
-    .sv-summary-item,
-    .sv-summary-icon,
-    .ac-sharing-form,
-    .ac-sharing-form *
-  ) {
-    transition: none !important;
-  }
-}
-
 @media (max-width: 1199px) {
   .sv-content {
     padding: 28px 24px;

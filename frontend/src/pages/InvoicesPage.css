@@ -543,12 +543,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .iv-card .sv-card-title h2::before {
-    transition: none;
-  }
-}
-
 
 /* Interaction */
 @media (hover: hover) and (pointer: fine) {
@@ -609,11 +603,5 @@
   .iv-copy {
     flex: 1;
     justify-content: center;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .iv-meter span {
-    transition: none;
   }
 }

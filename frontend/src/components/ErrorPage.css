@@ -184,16 +184,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .er-content {
-    animation: none;
-  }
-
-  .er-btn {
-    transition: none;
-  }
-}
-
 /* ---------- Fit the error page to one screen (no scrollbar) ---------- */
 .signup-shell:has(.er-body) {
   display: grid;

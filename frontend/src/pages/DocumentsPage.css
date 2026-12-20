@@ -1152,15 +1152,6 @@ body:has(.dp-page) {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .dp-main *,
-  .dp-main *::before,
-  .dp-main *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
 .dp-viewer {
   width: min(950px, 94vw);
   margin: auto;

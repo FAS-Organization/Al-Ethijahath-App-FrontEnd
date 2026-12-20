@@ -49,8 +49,3 @@
       0 0 0 5px rgb(178 18 38 / 20%);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .ca { transition: none; }
-  .ca:hover { transform: none; }
-}

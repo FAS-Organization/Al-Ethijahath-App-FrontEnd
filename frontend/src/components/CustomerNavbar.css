@@ -149,7 +149,7 @@
   }
 }
 
-@media (pointer: fine) and (prefers-reduced-motion: no-preference) {
+@media (pointer: fine) {
   .ae-nav__links a.ae-nav__link {
     transition:
       background-color 140ms ease,
@@ -172,7 +172,6 @@
   /* Apply to your page wrapper when using this fixed desktop sidebar. */
   .ae-nav-content { margin-inline-start: 252px; min-width: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .ae-nav .ae-nav__link { transition: none; } }
 @media (forced-colors: active) { .ae-nav .ae-nav__link.is-active { outline: 2px solid Highlight; outline-offset: -2px; } }
 
 
@@ -456,25 +455,6 @@
 @keyframes ae-ai-twinkle { 0%, 100% { transform: scale(1) rotate(0); } 50% { transform: scale(1.18) rotate(14deg); } }
 @keyframes ae-ai-pulse { 0% { box-shadow: 0 0 0 0 rgb(255 255 255 / 80%); } 80%, 100% { box-shadow: 0 0 0 8px rgb(255 255 255 / 0%); } }
 @keyframes ae-ai-glow { 0%, 100% { box-shadow: 0 10px 26px rgb(143 0 13 / 28%); } 50% { box-shadow: 0 12px 34px rgb(217 71 90 / 55%); } }
-@media (prefers-reduced-motion: reduce) {
-  .ae-support[open] .ae-support__panel,
-  .ae-support[data-closing='true'] .ae-support__panel,
-  .ae-support[open]::backdrop,
-  .ae-support[data-closing='true']::backdrop,
-  .ae-ai,
-  .ae-ai::after,
-  .ae-ai__icon,
-  .ae-ai__pill i {
-    animation: none !important;
-  }
-
-  .ae-support__item,
-  .ae-support__icon,
-  .ae-support__arrow,
-  .ae-support__close {
-    transition: none;
-  }
-}
 
 /* Support drawer */
 .ae-nav .ae-support {
