@@ -638,10 +638,18 @@
   padding: 3px 10px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--xs-tone) 14%, transparent);
-  color: var(--xs-tone);
+  color: var(--xs-status-text, var(--xs-tone));
   font-size: 12px;
   font-weight: 600;
 }
+
+.xs-pill[data-status='processing'] { --xs-status-text: #89530d; }
+.xs-pill[data-status='confirmed'] { --xs-status-text: #216b41; }
+.xs-pill[data-status='rejected'] { --xs-status-text: #ab3026; }
+
+.sv-page[data-theme='dark'] .xs-pill[data-status='processing'] { --xs-status-text: #eab35c; }
+.sv-page[data-theme='dark'] .xs-pill[data-status='confirmed'] { --xs-status-text: #79cf9b; }
+.sv-page[data-theme='dark'] .xs-pill[data-status='rejected'] { --xs-status-text: #ff9488; }
 
 .xs-pill::before { content: ''; }
 
