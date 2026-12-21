@@ -1,5 +1,6 @@
 import { coverageVisit, displayStatus, isFutureVisit, isUpcomingOrActive } from './visitDisplay'
 import { scheduleLink } from './scheduleLink'
+import { appointmentDueDate, dateTimeLabel, quotationSummary, sumAmounts, tomorrow, zoneLabel } from './schedulePresentation'
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import {
@@ -86,35 +87,35 @@ function parse(value) {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-function fmtDate(value) {
+function fmtDate(value, zone = TZ) {
   const date = parse(value)
   if (!date) return 'Not recorded'
   return new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-    timeZone: DATE_ONLY.test(value) ? 'UTC' : TZ,
+    timeZone: DATE_ONLY.test(value) ? 'UTC' : zone,
   }).format(date)
 }
 
-function fmtShort(value) {
+function fmtShort(value, zone = TZ) {
   const date = parse(value)
   if (!date) return 'Not recorded'
   return new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
     month: 'short',
-    timeZone: DATE_ONLY.test(value) ? 'UTC' : TZ,
+    timeZone: DATE_ONLY.test(value) ? 'UTC' : zone,
   }).format(date)
 }
 
-function fmtTime(value) {
+function fmtTime(value, zone = TZ) {
   const date = parse(value)
   if (!date) return ''
   return new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-    timeZone: TZ,
+    timeZone: zone,
   }).format(date)
 }
 
@@ -128,26 +129,15 @@ function fmtMonth(value) {
   }).format(date)
 }
 
-function dayKey(value) {
+function dayKey(value, zone = TZ) {
   const date = value instanceof Date ? value : parse(value)
-  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(date)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(date)
 }
 
 // "YYYY-MM" for a date-only string or a timestamp (Saudi time)
-function monthKey(value) {
+function monthKey(value, zone = TZ) {
   if (!value || !parse(value)) return ''
-  return DATE_ONLY.test(value) ? value.slice(0, 7) : dayKey(value).slice(0, 7)
-}
-
-function amounts(rows, field) {
-  const totals = new Map()
-  for (const row of rows) {
-    const currency = row.currency || 'SAR'
-    totals.set(currency, (totals.get(currency) || 0) + Number(row[field]))
-  }
-  return Array.from(totals, ([currency, value]) =>
-    new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(value)
-  ).join(' + ') || '—'
+  return DATE_ONLY.test(value) ? value.slice(0, 7) : dayKey(value, zone).slice(0, 7)
 }
 
 function computeMonthly(source, key) {
@@ -163,17 +153,11 @@ function computeMonthly(source, key) {
   return {
     pay: {
       count: invoices.length,
-      outstanding: amounts(invoices, 'outstanding'),
+      outstanding: sumAmounts(invoices, 'outstanding'),
       pendingInvoices: invoices.filter(i => Number(i.outstanding) > 0).length,
 
     },
-    quo: {
-      count: quotations.length,
-      ...tally(quotations),
-      amount: amounts(quotations, 'amount'),
-      pendingAmount: amounts(quotations.filter(q => q.status === 'pending'), 'amount'),
-
-    },
+    quo: quotationSummary(quotations),
     ins: { count: inspections.length, ...tally(inspections) },
     job: { count: jobs.length, ...tally(jobs) },
     any: invoices.length + quotations.length + inspections.length + jobs.length > 0,
@@ -189,17 +173,13 @@ function GroupRow({ label, value, alert }) {
   )
 }
 
-function tileParts(value) {
+function tileParts(value, zone = TZ) {
   const date = parse(value)
   if (!date) return { day: '—', month: '' }
   return {
-    day: new Intl.DateTimeFormat('en-GB', { day: 'numeric', timeZone: TZ }).format(date),
-    month: new Intl.DateTimeFormat('en-GB', { month: 'short', timeZone: TZ }).format(date),
+    day: new Intl.DateTimeFormat('en-GB', { day: 'numeric', timeZone: zone }).format(date),
+    month: new Intl.DateTimeFormat('en-GB', { month: 'short', timeZone: zone }).format(date),
   }
-}
-
-function dateTimeLabel(start, end) {
-  return `${fmtDate(start)}, ${fmtTime(start)}–${fmtTime(end)}`
 }
 
 function months(count) {
@@ -626,7 +606,7 @@ function ContractDetail({ contract, rows, onClose, handlers }) {
 // ---------- Appointment card ----------
 
 function AppointmentCard({ appointment, equipment, site, request, eligible, handlers, onReschedule }) {
-  const tile = tileParts(appointment.scheduled_start)
+  const tile = tileParts(appointment.scheduled_start, appointment.timezone)
   const completed = appointment.status === 'completed'
 
   return (
@@ -643,8 +623,7 @@ function AppointmentCard({ appointment, equipment, site, request, eligible, hand
               {appointment.reference} · {equipment?.name || 'Equipment not recorded'}
             </h3>
             <p className="sc-muted">
-              {fmtDate(appointment.scheduled_start)} · {fmtTime(appointment.scheduled_start)}–
-              {fmtTime(appointment.scheduled_end)} Saudi time
+              {dateTimeLabel(appointment.scheduled_start, appointment.scheduled_end, appointment.timezone)} {zoneLabel(appointment.timezone)}
             </p>
           </div>
           <div className="sc-badges">
@@ -657,7 +636,7 @@ function AppointmentCard({ appointment, equipment, site, request, eligible, hand
         <dl className="sc-facts">
           <Specification label="Site" value={site ? `${site.name} · ${site.address}` : null} />
           <Specification label="Technician" value={appointment.technician || 'Not assigned'} />
-          {appointment.amc_due_date && (
+          {appointmentDueDate(appointment) && (
             <Specification label="Original AMC due date" value={fmtDate(appointment.amc_due_date)} />
           )}
           {request && (
@@ -718,7 +697,7 @@ function RescheduleForm({ appointment, equipment, site, minDate, today, onSubmit
 
     if (!values.date) next.date = 'Choose the date you would like.'
     else if (values.date <= today) next.date = 'Choose a future date.'
-    else if (values.date === dayKey(appointment.scheduled_start)) {
+    else if (values.date === dayKey(appointment.scheduled_start, appointment.timezone)) {
       next.date = 'Choose a date different from your current appointment.'
     }
     if (!values.reason?.trim()) next.reason = 'Tell us why you need a different date.'
@@ -762,8 +741,8 @@ function RescheduleForm({ appointment, equipment, site, minDate, today, onSubmit
             <Specification label="Equipment and service" value={`${equipment?.name} · ${appointment.reference}`} />
             <Specification label="Site" value={site?.name} />
             <Specification
-              label="Existing appointment (Saudi time)"
-              value={dateTimeLabel(appointment.scheduled_start, appointment.scheduled_end)}
+              label={`Existing appointment (${zoneLabel(appointment.timezone)})`}
+              value={dateTimeLabel(appointment.scheduled_start, appointment.scheduled_end, appointment.timezone)}
             />
           </dl>
 
@@ -890,7 +869,7 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
 
   const years = [
     Number(today.slice(0, 4)),
-    ...appointments.map(a => Number(monthKey(a.scheduled_start).slice(0, 4))),
+    ...appointments.map(a => Number(monthKey(a.scheduled_start, a.timezone).slice(0, 4))),
     ...summaries.map(s => Number(monthKey(s.month_start).slice(0, 4))),
   ].filter(Boolean)
   const minYear = Math.min(...years)
@@ -899,7 +878,7 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
   const rows = useMemo(
     () =>
       appointments
-        .filter(a => monthKey(a.scheduled_start) === key)
+        .filter(a => monthKey(a.scheduled_start, a.timezone) === key)
         .sort((a, b) => parse(a.scheduled_start) - parse(b.scheduled_start)),
     [appointments, key]
   )
@@ -1034,7 +1013,8 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
                     <GroupRow label="Approved" value={monthly.quo.approved || 0} />
                     <GroupRow label="Awaiting approval" value={monthly.quo.pending || 0} alert={(monthly.quo.pending || 0) > 0} />
                     <GroupRow label="Rejected" value={monthly.quo.rejected || 0} />
-                    <GroupRow label="Total / pending amount" value={`${monthly.quo.amount} / ${monthly.quo.pendingAmount}`} />
+                    <GroupRow label="Approved amount" value={monthly.quo.approvedAmount} />
+                    <GroupRow label="Pending amount" value={monthly.quo.pendingAmount} />
                   </dl>
                 </div>
 
@@ -1126,8 +1106,8 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
                               </th>
                               <td>{site?.name || 'Not recorded'}</td>
                               <td>
-                                {fmtShort(a.scheduled_start)}
-                                <small>{fmtTime(a.scheduled_start)}</small>
+                                {fmtShort(a.scheduled_start, a.timezone)}
+                                <small>{fmtTime(a.scheduled_start, a.timezone)}</small>
                               </td>
                               <td>{PURPOSE[a.purpose] || 'Service'}</td>
                               <td>
@@ -1159,10 +1139,10 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
                                     <Specification label="Job reference" value={a.reference} />
                                     <Specification label="Technician" value={a.technician || 'Not assigned'} />
                                     <Specification
-                                      label="Time (Saudi)"
-                                      value={`${fmtTime(a.scheduled_start)}–${fmtTime(a.scheduled_end)}`}
+                                      label={`Time (${zoneLabel(a.timezone)})`}
+                                      value={dateTimeLabel(a.scheduled_start, a.scheduled_end, a.timezone)}
                                     />
-                                    {a.amc_due_date && (
+                                    {appointmentDueDate(a) && (
                                       <Specification label="Original AMC due date" value={fmtDate(a.amc_due_date)} />
                                     )}
                                     {related.length > 0 && (
@@ -1254,11 +1234,6 @@ function MonthlyReport({ appointments, equipmentById, siteById, summaries, relat
 function ScheduleContent({ data, handlers }) {
   const now = useMemo(() => (data.now ? new Date(data.now) : new Date()), [data.now])
   const today = dayKey(now)
-  const minDate = useMemo(() => {
-    const next = new Date(`${today}T00:00:00Z`)
-    next.setUTCDate(next.getUTCDate() + 1)
-    return next.toISOString().slice(0, 10)
-  }, [today])
 
   const feed = useContext(CustomerFeed)
   const { search } = useLocation()
@@ -1341,7 +1316,7 @@ function ScheduleContent({ data, handlers }) {
     }
     if (visit) {
       return `Visit ${visit.reference} ${APPOINTMENT_STATUS[visit.status].toLowerCase()} for ${fmtShort(
-        visit.scheduled_start
+        visit.scheduled_start, visit.timezone
       )}.`
     }
     if (overdue) return 'Maintenance overdue · No visit scheduled.'
@@ -1742,7 +1717,7 @@ function ScheduleContent({ data, handlers }) {
           </div>
 
           <p className="sc-results" role="status" aria-live="polite">
-            Showing {visibleAppointments.length} of {appointments.length} visits · All times are Saudi time (UTC+3)
+            Showing {visibleAppointments.length} of {appointments.length} visits · Times shown in the appointment’s regional timezone
           </p>
 
           {dueWithoutVisit.length > 0 && (
@@ -1842,7 +1817,7 @@ function ScheduleContent({ data, handlers }) {
                         </th>
                         <td>
                           {request.original_start
-                            ? `${fmtDate(request.original_start)}, ${fmtTime(request.original_start)}`
+                            ? dateTimeLabel(request.original_start, request.original_end, request.timezone)
                             : fmtDate(request.original_date)}
                         </td>
                         <td>{fmtDate(request.requested_date)}</td>
@@ -1855,7 +1830,7 @@ function ScheduleContent({ data, handlers }) {
                           {request.responded_at && <small>Responded {fmtDate(request.responded_at)}</small>}
                           {request.status === 'pending' && appointment && (
                             <span>
-                              The appointment remains {dateTimeLabel(appointment.scheduled_start, appointment.scheduled_end)}.
+                              The appointment remains {dateTimeLabel(appointment.scheduled_start, appointment.scheduled_end, appointment.timezone)}.
                             </span>
                           )}
                           {request.status === 'alternative_proposed' && (
@@ -1867,7 +1842,7 @@ function ScheduleContent({ data, handlers }) {
                           )}
                           {request.notes && request.status !== 'alternative_proposed' && <span>{request.notes}</span>}
                           {request.confirmed_start && (
-                            <small>Confirmed: {dateTimeLabel(request.confirmed_start, request.confirmed_end)}</small>
+                            <small>Confirmed: {dateTimeLabel(request.confirmed_start, request.confirmed_end, request.timezone)}</small>
                           )}
                         </td>
                         <td>
@@ -1933,8 +1908,8 @@ function ScheduleContent({ data, handlers }) {
             appointment={rescheduleAppointment}
             equipment={equipmentById.get(rescheduleAppointment.equipment_id)}
             site={siteById.get(rescheduleAppointment.site_id)}
-            minDate={minDate}
-            today={today}
+            minDate={tomorrow(dayKey(now, rescheduleAppointment.timezone))}
+            today={dayKey(now, rescheduleAppointment.timezone)}
             onSubmit={addRequest}
             onClose={() => setRescheduleId(null)}
           />

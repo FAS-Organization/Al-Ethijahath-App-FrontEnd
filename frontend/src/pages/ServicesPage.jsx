@@ -24,6 +24,8 @@ import useServiceFilterGlide from '../components/useServiceFilterGlide'
 import { inDateRange } from '../utils/dateRange'
 import { downloadServiceDocument } from '../api/portalAuth'
 import { useServiceRecords, submitServiceRequest } from '../api/serviceRecords'
+import { serviceDocumentLabel } from './serviceDocumentLabel'
+import { serviceVisitLabel } from './schedulePresentation'
 import './ServicesPage.css'
 
 // =========================================================
@@ -61,7 +63,7 @@ import './ServicesPage.css'
 //             { id, type, label, detail }
 //           ],
 //           documents: [          // published customer documents only
-//             { id, document_type, document_number, status }
+//             { id, source_id, version, document_type, document_number, status }
 //           ],
 //           updates: [            // customer-visible ServiceUpdate rows,
 //             { id, status, message, event_at }   // newest first
@@ -173,28 +175,7 @@ function formatDate(value, includeTime = false) {
 }
 
 function formatVisit(appointment) {
-  const start = new Date(appointment.scheduled_start)
-  const end = new Date(appointment.scheduled_end)
-
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-    return 'Time not recorded'
-  }
-
-  const day = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Riyadh',
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  }).format(start)
-
-  const time = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Riyadh',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  })
-
-  return `${day}, ${time.format(start)} to ${time.format(end)}`
+  return serviceVisitLabel(appointment.scheduled_start, appointment.scheduled_end, appointment.timezone)
 }
 
 function machineTitle(equipment = {}) {
@@ -563,11 +544,7 @@ function Machine({
             onClick={() => onOpenDocument?.(document)}
           >
             <FileTextIcon size={16} aria-hidden="true" />
-            {document.document_type === 'inspection'
-              ? 'Inspection report'
-              : document.document_type === 'completion'
-                ? 'Completion card'
-                : document.document_number || 'Document'}
+            {serviceDocumentLabel(document)}
           </ActionButton>
         ))}
       </div>
