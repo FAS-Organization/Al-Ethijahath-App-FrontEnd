@@ -1977,6 +1977,16 @@ export default function AccountPage({ onSignOut }) {
                   ))}
                 </div>
 
+                {/* Keep inactive targets addressable without mounting their forms. */}
+                {SECTIONS.map(({ id }) => id !== section && (
+                  <div
+                    key={id}
+                    hidden
+                    role="tabpanel"
+                    id={`${idBase}-panel-${id}`}
+                    aria-labelledby={`${idBase}-tab-${id}`}
+                  />
+                ))}
                 <div
                   key={section}
                   className="ac-panel"

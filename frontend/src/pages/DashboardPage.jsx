@@ -274,6 +274,20 @@ function EmptyState({ children }) {
   return <p className="ed-empty">{children}</p>
 }
 
+// ResponsiveContainer can mount or replace the focusable SVG after layout.
+// Name the existing keyboard targets without changing Recharts navigation.
+function labelChartTargets(container) {
+  function update() {
+    container.querySelector('svg.recharts-surface')?.setAttribute('aria-labelledby', container.id)
+    container.querySelector('g.recharts-pie')?.setAttribute('aria-label', 'Payment breakdown by category')
+  }
+
+  update()
+  const observer = new MutationObserver(update)
+  observer.observe(container, { childList: true, subtree: true })
+  return () => observer.disconnect()
+}
+
 function ServiceTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null
 
@@ -661,8 +675,10 @@ function Dashboard({
 
                   {chartData.length ? (
                     <div
+                      id="ed-area-summary"
                       className="ed-area-chart"
-                      role="img"
+                      ref={labelChartTargets}
+                      role="group"
                       aria-label={chartData.map(item =>
                         `${item.month}: ${item.completed} completed services`
                       ).join('; ')}
@@ -746,8 +762,10 @@ function Dashboard({
 
                   {paid + outstanding > 0 ? (
                     <div
+                      id="ed-payment-summary"
                       className="ed-payment-chart"
-                      role="img"
+                      ref={labelChartTargets}
+                      role="group"
                       aria-label={`${money(paid, currency)} paid; ${money(outstanding, currency)} outstanding`}
                     >
                       <ResponsiveContainer width="100%" height="100%">
@@ -826,8 +844,12 @@ function Dashboard({
                     <article className="ed-job" key={job.id}>
                       <div className="ed-record-heading">
                         <div>
-                          <h3>{job.equipment}</h3>
-                          <p className="ed-muted">{job.id} · {job.site}</p>
+                          {job.equipment && <h3>{job.equipment}</h3>}
+                          <p className="ed-muted">
+                            {job.equipment
+                              ? <>{job.id} · {job.site}</>
+                              : <span role="heading" aria-level="3">{job.id} · {job.site}</span>}
+                          </p>
                         </div>
 
                         <Status

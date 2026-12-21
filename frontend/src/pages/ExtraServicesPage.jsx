@@ -605,7 +605,7 @@ function RentalPage({ showOrders, reload }) {
                     )}
                   </div>
 
-                  <aside className="xs-ticket" aria-label="Your rental">
+                  <section className="xs-ticket" aria-label="Your rental">
                     <h3>Your rental</h3>
 
                     {selected.length ? (
@@ -638,7 +638,7 @@ function RentalPage({ showOrders, reload }) {
                         Clear all
                       </button>
                     )}
-                  </aside>
+                  </section>
                 </div>
               ) : (
                 <div className="xs-history">

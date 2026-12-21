@@ -64,6 +64,7 @@ export default function CustomerNavbar({
   const rootRef = useRef(null)
   const supportRef = useRef(null)
   const toggleRef = useRef(null)
+  const focusDrawer = useRef(false)
   const busyRef = useRef(false)
   const menuId = useId()
   const location = useLocation()
@@ -104,6 +105,21 @@ export default function CustomerNavbar({
 
   useEffect(() => {
     if (!expanded) return
+    let frame
+    if (focusDrawer.current) {
+      const close = rootRef.current?.querySelector('.ae-nav__drawer-close')
+      function focusWhenVisible() {
+        if (!close?.isConnected || document.activeElement !== toggleRef.current) return
+
+        if (getComputedStyle(close).visibility === 'visible') {
+          close.focus({ preventScroll: true })
+        } else if (close.getClientRects().length) {
+          frame = requestAnimationFrame(focusWhenVisible)
+        }
+      }
+      focusWhenVisible()
+      focusDrawer.current = false
+    }
     function dismiss(event) {
       if (
         !rootRef.current?.contains(event.target) &&
@@ -121,10 +137,13 @@ export default function CustomerNavbar({
     const desktop = window.matchMedia('(min-width: 1024px)')
     function resize(event) { if (event.matches) setOpen(false) }
     document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
     document.addEventListener('keydown', escape)
     desktop.addEventListener('change', resize)
     return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
       document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
       document.removeEventListener('keydown', escape)
       desktop.removeEventListener('change', resize)
     }
@@ -355,7 +374,11 @@ export default function CustomerNavbar({
           <button ref={toggleRef} type="button" className="ae-nav__toggle"
             aria-expanded={expanded} aria-controls={menuId}
             aria-label={expanded ? 'Close navigation' : 'Open navigation'}
-            onClick={() => { setOpenedAt(location.key); setOpen(!expanded) }}>
+            onClick={event => {
+              focusDrawer.current = !expanded && event.detail === 0
+              setOpenedAt(location.key)
+              setOpen(!expanded)
+            }}>
             <svg
               width="22"
               height="22"

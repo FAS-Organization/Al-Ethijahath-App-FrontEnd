@@ -443,7 +443,7 @@ function Machine({
   const completed = machine.status === 'completed'
 
   return (
-    <section className="sv-machine" aria-label={machineTitle(equipment)}>
+    <section className="sv-machine" aria-label={`${machineTitle(equipment)} · ${machine.reference || machine.id}`}>
       <div className="sv-machine-heading">
         <div className="sv-machine-title">
           <h3>
@@ -666,6 +666,14 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
     if (dialog && !dialog.open) dialog.showModal()
   }, [])
 
+  const invalidField = useRef(null)
+
+  useEffect(() => {
+    const field = invalidField.current
+    invalidField.current = null
+    if (field) dialogRef.current?.querySelector(`[data-field="${field}"]`)?.focus()
+  }, [errors])
+
   function chooseSite(value) {
     setSiteId(value)
     setEquipmentIds([])
@@ -733,9 +741,7 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
     const first = Object.keys(next)[0]
 
     if (first) {
-      dialogRef.current
-        ?.querySelector(`[data-field="${first}"]`)
-        ?.focus()
+      invalidField.current = first
       return
     }
 
@@ -814,6 +820,7 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
                 value={siteId}
                 disabled={sending}
                 aria-invalid={Boolean(errors.site)}
+                aria-describedby={errors.site ? 'sv-site-error' : undefined}
                 onChange={event => chooseSite(event.target.value)}
               >
                 <option value="">Select a site</option>
@@ -823,11 +830,11 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
                   </option>
                 ))}
               </select>
-              {errors.site && <p className="sv-error">{errors.site}</p>}
+              {errors.site && <p id="sv-site-error" className="sv-error">{errors.site}</p>}
             </div>
 
             {siteId && (
-              <fieldset className="sv-field sv-machines-field">
+              <fieldset className="sv-field sv-machines-field" aria-invalid={Boolean(errors.equipment)}>
                 <legend>Which machines need service?</legend>
 
                 {siteEquipment.length ? (
@@ -837,6 +844,7 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
                         <input
                           type="checkbox"
                           data-field={index === 0 ? 'equipment' : undefined}
+                          aria-describedby={errors.equipment ? 'sv-equipment-error' : undefined}
                           checked={equipmentIds.includes(item.id)}
                           disabled={sending}
                           onChange={() => toggleEquipment(item.id)}
@@ -856,7 +864,7 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
                 )}
 
                 {errors.equipment && (
-                  <p className="sv-error">{errors.equipment}</p>
+                  <p id="sv-equipment-error" className="sv-error">{errors.equipment}</p>
                 )}
               </fieldset>
             )}
@@ -872,13 +880,14 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
                 disabled={sending}
                 placeholder="For example: oil is leaking near the lifting assembly."
                 aria-invalid={Boolean(errors.description)}
+                aria-describedby={errors.description ? 'sv-description-error' : undefined}
                 onChange={event => {
                   setDescription(event.target.value)
                   setErrors(old => ({ ...old, description: '' }))
                 }}
               />
               {errors.description && (
-                <p className="sv-error">{errors.description}</p>
+                <p id="sv-description-error" className="sv-error">{errors.description}</p>
               )}
             </div>
 
@@ -894,6 +903,7 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
                 value={date}
                 disabled={sending}
                 aria-invalid={Boolean(errors.date)}
+                aria-describedby={errors.date ? 'sv-date-error' : undefined}
                 onChange={event => {
                   setDate(event.target.value)
                   setErrors(old => ({ ...old, date: '' }))
@@ -902,7 +912,7 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
               <p className="sv-hint">
                 We will confirm the final date after reviewing your request.
               </p>
-              {errors.date && <p className="sv-error">{errors.date}</p>}
+              {errors.date && <p id="sv-date-error" className="sv-error">{errors.date}</p>}
             </div>
               
             {allowPhoto && (
@@ -923,6 +933,7 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
                     accept="image/*"
                     disabled={sending}
                     aria-invalid={Boolean(errors.photo)}
+                    aria-describedby={errors.photo ? 'sv-photo-error' : undefined}
                     onChange={choosePhoto}
                   />
                   {photo && (
@@ -937,7 +948,7 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
                     </button>
                   )}
                 </div>
-                {errors.photo && <p className="sv-error">{errors.photo}</p>}
+                {errors.photo && <p id="sv-photo-error" className="sv-error" role="alert">{errors.photo}</p>}
               </div>
             )}
 

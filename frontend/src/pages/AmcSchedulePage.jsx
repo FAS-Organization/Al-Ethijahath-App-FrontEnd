@@ -255,25 +255,37 @@ function Tabs({ tabs, value, onChange, label }) {
   }
 
   return (
-    <div className="sc-tabs" role="tablist" aria-label={label}>
-      {tabs.map((tab, index) => (
-        <button
-          key={tab.id}
-          id={`sc-tab-${tab.id}`}
-          role="tab"
-          type="button"
-          className="sc-tab"
-          aria-selected={value === tab.id}
-          aria-controls={`sc-panel-${tab.id}`}
-          tabIndex={value === tab.id ? 0 : -1}
-          onClick={() => onChange(tab.id)}
-          onKeyDown={event => onKey(event, index)}
-        >
-          {tab.label}
-          {tab.count != null && <span className="sc-tab-count">{tab.count}</span>}
-        </button>
+    <>
+      <div className="sc-tabs" role="tablist" aria-label={label}>
+        {tabs.map((tab, index) => (
+          <button
+            key={tab.id}
+            id={`sc-tab-${tab.id}`}
+            role="tab"
+            type="button"
+            className="sc-tab"
+            aria-selected={value === tab.id}
+            aria-controls={`sc-panel-${tab.id}`}
+            tabIndex={value === tab.id ? 0 : -1}
+            onClick={() => onChange(tab.id)}
+            onKeyDown={event => onKey(event, index)}
+          >
+            {tab.label}
+            {tab.count != null && <span className="sc-tab-count">{tab.count}</span>}
+          </button>
+        ))}
+      </div>
+      {/* Active panels mount below with their original entrance animations. */}
+      {tabs.map(({ id }) => id !== value && (
+        <section
+          key={id}
+          hidden
+          role="tabpanel"
+          id={`sc-panel-${id}`}
+          aria-labelledby={`sc-tab-${id}`}
+        />
       ))}
-    </div>
+    </>
   )
 }
 
