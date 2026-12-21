@@ -279,7 +279,11 @@ function EmptyState({ children }) {
 function labelChartTargets(container) {
   function update() {
     container.querySelector('svg.recharts-surface')?.setAttribute('aria-labelledby', container.id)
-    container.querySelector('g.recharts-pie')?.setAttribute('aria-label', 'Payment breakdown by category')
+    const pie = container.querySelector('g.recharts-pie')
+    if (pie) {
+      pie.setAttribute('role', 'group')
+      pie.setAttribute('aria-label', 'Payment breakdown by category')
+    }
   }
 
   update()
