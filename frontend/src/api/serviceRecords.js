@@ -55,10 +55,11 @@ export function useServiceRecords(section) {
   return { ...result, refresh }
 }
 
-export function submitServiceRequest({ site_id, equipment_ids, description, preferred_date, photo }) {
+export function submitServiceRequest({ site_id, equipment_ids, reviewed_requests = [], description, preferred_date, photo }) {
   const body = new FormData()
   body.set('site_id', site_id)
   for (const id of equipment_ids) body.append('equipment_ids', id)
+  for (const id of reviewed_requests) body.append('reviewed_requests', id)
   body.set('description', description)
   if (preferred_date) body.set('preferred_date', preferred_date)
   if (photo) body.set('photo', photo)

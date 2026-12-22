@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { useNavigate, useSearchParams, useOutletContext } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams, useOutletContext } from 'react-router-dom'
 import {
   ArrowRightIcon,
   CalendarBlankIcon,
@@ -424,7 +424,7 @@ function Machine({
   const completed = machine.status === 'completed'
 
   return (
-    <section className="sv-machine" aria-label={`${machineTitle(equipment)} · ${machine.reference || machine.id}`}>
+    <section id={`service-machine-${machine.id}`} className="sv-machine" tabIndex={-1} aria-label={`${machineTitle(equipment)} · ${machine.reference || machine.id}`}>
       <div className="sv-machine-heading">
         <div className="sv-machine-title">
           <h3>
@@ -561,7 +561,7 @@ function JobCard(props) {
   const action = needsAction(job)
 
   return (
-    <article className="sv-card">
+    <article id={`service-job-${job.id}`} className="sv-card" tabIndex={-1} aria-label={`Job ${job.id}`}>
       <header className="sv-card-header">
         <div className="sv-card-title">
           <h2>Job {job.id}</h2>
@@ -618,12 +618,15 @@ function todayValue() {
 
 function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto = true, serviceOnly = false }) {
   const dialogRef = useRef(null)
+  const existingReference = useRef('')
   const sites = options?.sites || []
   const allEquipment = options?.equipment || []
 
   const [siteId, setSiteId] = useState(
     initialMachine ? String(initialMachine.site_id) : sites.length === 1 ? String(sites[0].id) : ''
   )
+  const [activeRequests, setActiveRequests] = useState(options?.active_requests || [])
+  const [reviewed, setReviewed] = useState([])
   const [equipmentIds, setEquipmentIds] = useState(initialMachine ? [initialMachine.id] : [])
   const [description, setDescription] = useState('')
   const [date, setDate] = useState('')
@@ -632,6 +635,8 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
   const [phase, setPhase] = useState('form')
   const [failure, setFailure] = useState('')
 
+  const conflicts = activeRequests.filter(item => equipmentIds.includes(item.equipment))
+  const needsReview = conflicts.some(item => !reviewed.includes(item.id))
   const sending = phase === 'sending'
   const siteEquipment = allEquipment.filter(
     item => String(item.site_id) === siteId
@@ -653,11 +658,13 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
 
   function chooseSite(value) {
     setSiteId(value)
+    setReviewed([])
     setEquipmentIds([])
     setErrors(old => ({ ...old, site: '', equipment: '' }))
   }
 
   function toggleEquipment(id) {
+    setReviewed([])
     setEquipmentIds(old =>
       old.includes(id) ? old.filter(item => item !== id) : [...old, id]
     )
@@ -700,6 +707,8 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
 
     if (!siteId) next.site = 'Select the site where the equipment is.'
 
+    if (needsReview) next.equipment = 'Review the existing requests or deselect the equipment.'
+
     if (siteEquipment.length && !equipmentIds.length) {
       next.equipment = 'Select at least one machine.'
     }
@@ -725,6 +734,7 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
     const payload = {
       site_id: Number(siteId),
       equipment_ids: equipmentIds,
+      reviewed_requests: reviewed,
       description: description.trim(),
       preferred_date: date || null,
       photo,
@@ -736,6 +746,15 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
       await onSubmit(payload)
       setPhase('done')
     } catch (error) {
+      if (error.status === 409 && Array.isArray(error.fields?.active_requests)) {
+        setActiveRequests(old => [
+          ...old.filter(item => !equipmentIds.includes(item.equipment)),
+          ...error.fields.active_requests,
+        ])
+        setReviewed([])
+        invalidField.current = 'equipment'
+        setErrors({ equipment: error.message })
+      }
       setFailure(
         error instanceof Error
           ? error.message
@@ -750,7 +769,7 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
       ref={dialogRef}
       className="sv-dialog"
       aria-labelledby="sv-request-title"
-      onClose={() => onClose(phase === 'done')}
+      onClose={() => onClose(phase === 'done', existingReference.current)}
       onCancel={event => {
         if (sending) event.preventDefault()
       }}
@@ -840,6 +859,44 @@ function RequestDialog({ options, initialMachine, onSubmit, onClose, allowPhoto 
                   </p>
                 )}
 
+                {conflicts.length > 0 && (
+                  <div role="region" aria-label="Active service requests" aria-live="polite">
+                    <strong>This equipment already has active service work.</strong>
+                    {conflicts.map(item => (
+                      <p key={item.id}>
+                        {siteEquipment.find(machine => machine.id === item.equipment)?.label}
+                        {!serviceOnly && item.reference && (
+                          <>
+                            {' · Job '}{item.reference} · {item.status} · {formatDate(item.created)}
+                            <br />{item.issue}{' '}
+                            <a
+                              href={'/services?service=' + encodeURIComponent(item.reference)}
+                              onClick={event => {
+                                if (sending) {
+                                  event.preventDefault()
+                                  return
+                                }
+                                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                                event.preventDefault()
+                                existingReference.current = item.reference
+                                closeDialog()
+                              }}
+                            >
+                              View existing request
+                            </a>
+                          </>
+                        )}
+                      </p>
+                    ))}
+                    <label className="sv-check">
+                      <input type="checkbox" checked={!needsReview} disabled={sending}
+                        onChange={event => {
+                          setReviewed(event.target.checked ? conflicts.map(item => item.id) : [])
+                          setErrors(old => ({ ...old, equipment: '' }))
+                        }} /> Report a different issue for the selected equipment
+                    </label>
+                  </div>
+                )}
                 {errors.equipment && (
                   <p id="sv-equipment-error" className="sv-error">{errors.equipment}</p>
                 )}
@@ -975,6 +1032,7 @@ function ServiceList({
   serviceOnly = false,
 }) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { key: locationKey } = useLocation()
   const initialServiceReference = searchParams.get('service') || ''
 
   const { theme = 'light' } = useOutletContext() ?? {}
@@ -988,6 +1046,21 @@ function ServiceList({
   const [dateTo, setDateTo] = useState('')
   const requestedId = searchParams.get('request')
   const [requestOpen, setRequestOpen] = useState(Boolean(requestedId))
+  const [filterReference, setFilterReference] = useState(initialServiceReference)
+  const lastScrolled = useRef(null)
+
+  // A same-page link (or browser Back/Forward) can change the service
+  // reference without remounting the list.
+  if (filterReference !== initialServiceReference) {
+    setFilterReference(initialServiceReference)
+    setQuery(initialServiceReference)
+    setTab(initialServiceReference ? 'all' : 'active')
+    setSite('all')
+    setType('all')
+    setDateFrom('')
+    setDateTo('')
+  }
+
   const initialMachine = data?.request_options.equipment.find(item => String(item.id) === requestedId)
 
   const ready = !loading && !error && Boolean(data)
@@ -1050,6 +1123,33 @@ function ServiceList({
       )
     })
     .sort((a, b) => lastActivity(b) - lastActivity(a))
+
+  const linkedJob = initialServiceReference && query === initialServiceReference
+    ? visible.find(job => job.machines.some(machine => machine.reference === query) || String(job.id) === query)
+    : null
+  const linkedMachine = linkedJob?.machines.find(machine => machine.reference === query)
+  const scrollTarget = linkedJob
+    ? linkedMachine && linkedJob.machines.length > 1
+      ? `service-machine-${linkedMachine.id}`
+      : `service-job-${linkedJob.id}`
+    : null
+
+  useEffect(() => {
+    if (lastScrolled.current !== locationKey) lastScrolled.current = null
+    if (serviceOnly || requestOpen || !scrollTarget || lastScrolled.current === locationKey) return
+
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(scrollTarget)
+      if (!target) return
+      lastScrolled.current = locationKey
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({
+        block: 'start',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [serviceOnly, requestOpen, scrollTarget, locationKey])
 
   function clearFilters() {
     setQuery('')
@@ -1309,8 +1409,18 @@ function ServiceList({
             serviceOnly={serviceOnly}
             initialMachine={initialMachine}
             onSubmit={onRequestService}
-            onClose={sent => {
+            onClose={(sent, reference) => {
               setRequestOpen(false)
+              if (reference && !serviceOnly) {
+                setTab('all')
+                setQuery(reference)
+                setSite('all')
+                setType('all')
+                setDateFrom('')
+                setDateTo('')
+                setSearchParams({ service: reference })
+                return
+              }
               if (requestedId || sent) setSearchParams({}, { replace: true })
               if (sent && !serviceOnly) {
                 setTab('active')

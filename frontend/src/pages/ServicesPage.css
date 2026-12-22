@@ -719,6 +719,11 @@ body:has(.sv-page) {
   gap: 24px;
 }
 
+.sv-card,
+.sv-machine {
+  scroll-margin-top: 112px;
+}
+
 .sv-card {
   min-width: 0;
   padding: 26px;
