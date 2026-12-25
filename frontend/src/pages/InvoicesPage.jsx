@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRightIcon,
   CalendarBlankIcon,
+  CaretDownIcon,
   CheckCircleIcon,
   CopyIcon,
   DownloadSimpleIcon,
@@ -21,6 +22,7 @@ import { portalRequest, downloadServiceDocument } from '../api/portalAuth'
 // Shared page shell, summary cards, tabs, search, dialog and button styles.
 import './ServicesPage.css'
 import './InvoicesPage.css'
+import { expectedChargeTotals } from './billingSummary.js'
 
 const JOB_TYPES = { amc: 'AMC', service: 'Service', general: 'General' }
 
@@ -772,7 +774,8 @@ export default function InvoicesPage() {
     all: invoices.length,
   }
 
-  const outstanding = sumByCurrency(openInvoices, item => item.balance_due)
+  const pendingCharges = ready ? data.pendingServiceCharges ?? [] : []
+  const { outstanding, pending, expected } = expectedChargeTotals(invoices, pendingCharges)
   const overdueTotals = sumByCurrency(overdueInvoices, item => item.balance_due)
   const paidTotals = sumByCurrency(issued, item => item.amount_paid).filter(
     item => item.minor > 0
@@ -875,32 +878,28 @@ export default function InvoicesPage() {
               {linked && matches.length !== 1 && (
                 <p className="sv-message" role="status">This invoice is unavailable.</p>
               )}
-              {data.pendingServiceCharges?.length > 0 && (
-                <details className="iv-gap">
-                  <summary>Service charges pending invoice ({data.pendingServiceCharges.length})</summary>
-                  <p>These charges are excluded from the outstanding balance.</p>
-                  <ul className="iv-list">
-                    {data.pendingServiceCharges.map(charge => (
-                      <li key={charge.id}>
-                        <div>
-                          <strong>{charge.description}</strong>
-                          <span>{charge.jobReference} · {charge.equipment} · {charge.site}</span>
-                        </div>
-                        <b>{formatMoney(charge.balanceMinor / 100, charge.currency)}</b>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-
               <section className="sv-summary iv-summary" aria-label="Invoice summary">
-                <div className="sv-summary-item">
-                  <span className="sv-summary-icon">
-                    <WalletIcon size={23} aria-hidden="true" />
-                  </span>
-                  <div>
-                    <span>Outstanding balance</span>
-                    <SummaryValues list={outstanding} fallback="Nothing due" />
+                <div className="sv-summary-item iv-summary-item--balance">
+                  <div className="iv-balance-copy">
+                    <div className="iv-balance-main">
+                      <span className="sv-summary-icon">
+                        <WalletIcon size={20} aria-hidden="true" />
+                      </span>
+                      <div className="iv-balance-total">
+                        <span>Total expected charges</span>
+                        <SummaryValues list={expected} fallback="Nothing due" />
+                      </div>
+                    </div>
+                    <dl className="iv-balance-breakdown">
+                      <div>
+                        <dt>Invoiced payable</dt>
+                        <dd><SummaryValues list={outstanding} fallback="None" /></dd>
+                      </div>
+                      <div>
+                        <dt>Pending charges</dt>
+                        <dd><SummaryValues list={pending} fallback="None" /></dd>
+                      </div>
+                    </dl>
                   </div>
                   <span className="sv-summary-corner" aria-hidden="true">
                     <WalletIcon size={60} weight="thin" />
@@ -950,6 +949,31 @@ export default function InvoicesPage() {
                   </span>
                 </div>
               </section>
+
+              {pendingCharges.length > 0 && (
+                <details className="iv-pending-charges" open>
+                  <summary>
+                    <ReceiptIcon size={18} aria-hidden="true" />
+                    <span>Service charges pending invoice</span>
+                    <span className="iv-pending-count" aria-label={`${pendingCharges.length} pending charges`}>{pendingCharges.length}</span>
+                    <CaretDownIcon className="iv-pending-chevron" size={16} aria-hidden="true" />
+                  </summary>
+                  <div className="iv-pending-body">
+                    <p>Included in total expected charges, but not payable until invoiced.</p>
+                    <ul className="iv-list iv-pending-list">
+                      {pendingCharges.map(charge => (
+                        <li key={charge.id}>
+                          <div>
+                            <strong>{charge.description}</strong>
+                            <span>{charge.jobReference} · {charge.equipment} · {charge.site}</span>
+                          </div>
+                          <b>{formatMoney(charge.balanceMinor / 100, charge.currency)}</b>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </details>
+              )}
 
               {counts.overdue > 0 && (
                 <div className="sv-banner" role="status">

@@ -56,12 +56,14 @@ const STATUS = {
   confirmed: { label: 'Confirmed', note: 'Our team has confirmed this rental.' },
 
   rejected: { label: 'Declined', note: '' },
+  completed: { label: 'Completed', note: 'All rented items have been returned.' },
 }
 
 const STATUS_FILTERS = [
   { value: 'processing', label: STATUS.processing.label },
   { value: 'confirmed', label: STATUS.confirmed.label },
   { value: 'rejected', label: STATUS.rejected.label },
+  { value: 'completed', label: STATUS.completed.label },
   { value: 'all', label: 'All' },
 ]
 
@@ -71,18 +73,40 @@ function formatDate(value) {
   return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', day: 'numeric', month: 'short', year: 'numeric' }).format(parsed)
 }
 
-function ItemRow({ item, quantity, onChange }) {
+function RentalImage({ item }) {
   const Icon = Object.hasOwn(ICONS, item.icon) ? ICONS[item.icon] : PackageIcon
+  const [src, setSrc] = useState('')
+  useEffect(() => {
+    let active = true
+    let url
+    if (item.image_id) {
+      portalRequest(`/customer/rentals/images/${item.image_id}/`, { asBlob: true })
+        .then(blob => {
+          if (!active) return
+          url = URL.createObjectURL(blob)
+          setSrc(url)
+        }).catch(() => { if (active) setSrc('') })
+    }
+    return () => { active = false; if (url) URL.revokeObjectURL(url) }
+  }, [item.image_id])
+  return (
+    <span className="xs-item-icon">
+      {item.image_id && src ? <img src={src} alt={item.name} onError={() => setSrc('')} /> : <Icon size={24} aria-hidden="true" />}
+    </span>
+  )
+}
+
+function ItemRow({ item, quantity, onChange }) {
 
   return (
     <li className={`xs-item${quantity ? ' xs-item--on' : ''}`}>
-      <span className="xs-item-icon"><Icon size={24} aria-hidden="true" /></span>
+      <RentalImage key={item.image_id ?? 'icon'} item={item} />
 
       <div className="xs-item-text">
         <h3>{item.name}</h3>
         <p>{item.description}</p>
         <span className="xs-item-meta">
-          <b>{item.category}</b> · {item.available} in stock
+          <b>{item.category}</b> · {item.available > 0 ? `${item.available} in stock` : 'Unavailable'}
         </span>
       </div>
 
@@ -102,7 +126,7 @@ function ItemRow({ item, quantity, onChange }) {
           </button>
         </div>
       ) : (
-        <button className="xs-add" type="button" onClick={() => onChange(item.id, 1)}>
+        <button className="xs-add" type="button" disabled={item.available <= 0} onClick={() => onChange(item.id, 1)}>
           <PlusIcon size={15} aria-hidden="true" /> Add
         </button>
       )}
@@ -245,6 +269,69 @@ function OrderStatusSegments({ statusFilter, counts, onChange }) {
 }
 
 const rentalPath = '/customer/rentals/'
+
+function RentalOrderItem({ order, item, onUpdated }) {
+  const remaining = (item.confirmed_quantity ?? 0) - (item.returned_quantity ?? 0)
+  const pending = item.returns?.find(row => row.status === 'pending')
+  const [quantity, setQuantity] = useState(1)
+  const [open, setOpen] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submitting = useRef(false)
+
+  async function requestReturn(event) {
+    event.preventDefault()
+    if (submitting.current || quantity < 1 || quantity > remaining) return
+    submitting.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const updated = await portalRequest(`${rentalPath}${order.order_id}/return/`, {
+        body: { line_id: item.line_id, quantity },
+      })
+      onUpdated(updated)
+      setOpen(false)
+      setQuantity(1)
+    } catch (err) {
+      setError(err.message || 'Could not request return. Refresh your orders first.')
+    } finally {
+      submitting.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <li className="xs-order-item-detail">
+      <strong>{item.name}</strong>
+      <span>Requested: {item.requested_quantity ?? item.quantity}</span>
+      {item.confirmed_quantity != null && (
+        <span>Confirmed: {item.confirmed_quantity} · Returned: {item.returned_quantity} · Still rented: {remaining}</span>
+      )}
+      {item.returns?.map(row => (
+        <span key={row.id} className="xs-return-status">
+          Return {row.status === 'confirmed' ? 'confirmed' : row.status === 'rejected' ? 'declined' : 'pending'}: {row.quantity} unit(s)
+          {row.reviewed_at ? ` · ${formatDate(row.reviewed_at)}` : ''}
+          {row.reason ? ` · ${row.reason}` : ''}
+        </span>
+      ))}
+      {order.status === 'confirmed' && remaining > 0 && !pending && (
+        open ? (
+          <form className="xs-return-form" onSubmit={requestReturn}>
+            <label>Quantity to return
+              <input type="number" min="1" max={remaining} value={quantity}
+                onChange={event => setQuantity(Number(event.target.value))} required />
+            </label>
+            <div className="xs-return-actions">
+              <button className="xs-add" type="submit" disabled={busy || quantity < 1 || quantity > remaining}>Request return</button>
+              <button type="button" className="xs-clear" disabled={busy} onClick={() => { setOpen(false); setError('') }}>Cancel</button>
+            </div>
+            {error && <p role="alert">{error}</p>}
+          </form>
+        ) : <button type="button" className="xs-add" onClick={() => { setQuantity(1); setOpen(true) }}>Request return</button>
+      )}
+    </li>
+  )
+}
 
 export default function ExtraServicesPage() {
   const [params] = useSearchParams()
@@ -473,6 +560,7 @@ function RentalPage({ showOrders, reload }) {
     processing: dated.filter(order => order.status === 'processing').length,
     confirmed: dated.filter(order => order.status === 'confirmed').length,
     rejected: dated.filter(order => order.status === 'rejected').length,
+    completed: dated.filter(order => order.status === 'completed').length,
   }
   const visibleOrders = dated
     .filter(order => statusFilter === 'all' || order.status === statusFilter)
@@ -685,11 +773,11 @@ function RentalPage({ showOrders, reload }) {
                               </span>
                             </div>
 
-                            <ul className="xs-order-items">
+                            {order.completed_at && <p className="xs-order-note">Returned in full: {formatDate(order.completed_at)}</p>}
+                            <ul className="xs-order-items xs-order-items--detail">
                               {order.items.map(item => (
-                                <li key={item.id}>
-                                  {item.name} <b>× {item.quantity}</b>
-                                </li>
+                                <RentalOrderItem key={item.id} order={order} item={item}
+                                  onUpdated={updated => setOrders(current => current.map(row => row.id === updated.id ? updated : row))} />
                               ))}
                             </ul>
 
