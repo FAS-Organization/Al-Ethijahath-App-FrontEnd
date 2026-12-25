@@ -711,8 +711,8 @@
 .iv-pending-count {
   padding: 2px 7px;
   border-radius: 6px;
-  background: var(--sv-soft);
-  color: var(--sv-muted);
+  background: #a60000;
+  color: #ffffff;
   font-size: 12px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
