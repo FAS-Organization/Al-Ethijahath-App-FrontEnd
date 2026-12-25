@@ -11,7 +11,7 @@ import {
 } from '@phosphor-icons/react'
 
 import { useNavigate, useSearchParams, useOutletContext } from 'react-router-dom'
-import { downloadServiceDocument } from '../api/portalAuth'
+import { downloadServiceDocument, portalRequest } from '../api/portalAuth'
 import { useServiceRecords } from '../api/serviceRecords'
 import './EquipmentPage.css'
 
@@ -261,6 +261,54 @@ function ServiceRecord({
 // EQUIPMENT CARD AND DETAILS DIALOG
 // =========================================================
 
+function EquipmentPhoto({ item }) {
+  const [photo, setPhoto] = useState({ status: 'loading' })
+
+  useEffect(() => {
+    if (!item.photo_url) return
+    let active = true
+    let objectUrl
+    const controller = new AbortController()
+
+    portalRequest(`/customer/files/equipment-photo/${item.id}/`, {
+      asBlob: true, signal: controller.signal,
+    }).then(blob => {
+      if (!active) return
+      if (!blob.size || !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(blob.type)) {
+        throw new Error('Invalid image')
+      }
+      objectUrl = URL.createObjectURL(blob)
+      setPhoto({ status: 'ready', url: objectUrl })
+    }).catch(() => {
+      if (active) setPhoto({ status: 'error' })
+    })
+
+    return () => {
+      active = false
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [item.id, item.photo_url])
+
+  return (
+    <div className="eq-photo">
+      {item.photo_url && photo.status === 'ready' ? (
+        <img src={photo.url} alt={equipmentTitle(item)}
+          onError={() => setPhoto({ status: 'error' })} />
+      ) : (
+        <>
+          <TruckIcon size={48} aria-hidden="true" />
+          <span role="status">
+            {!item.photo_url ? 'No equipment photo recorded'
+              : photo.status === 'error' ? 'Equipment photo unavailable'
+              : 'Loading equipment photo…'}
+          </span>
+        </>
+      )}
+    </div>
+  )
+}
+
 function EquipmentCard({
   initiallyOpen,
   item,
@@ -505,22 +553,7 @@ function EquipmentCard({
 
         <div className="eq-dialog-scroll">
           <section className="eq-dialog-overview">
-            <div className="eq-photo">
-              <TruckIcon size={48} aria-hidden="true" />
-
-              {item.photo ? (
-                <img
-                  src={item.photo}
-                  alt={equipmentTitle(item)}
-                  loading="lazy"
-                  onError={event => {
-                    event.currentTarget.style.display = 'none'
-                  }}
-                />
-              ) : (
-                <span>No equipment photo recorded</span>
-              )}
-            </div>
+            {open && <EquipmentPhoto key={item.photo_url || item.id} item={item} />}
 
             <div>
               <div className="eq-dialog-badges">

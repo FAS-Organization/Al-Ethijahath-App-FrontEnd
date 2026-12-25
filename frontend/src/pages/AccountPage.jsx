@@ -1550,6 +1550,7 @@ function SecurityPanel({ changedAt, onChangePassword, onSignOut }) {
       await onSignOut()
     } catch {
       setError('Could not sign you out. Please try again.')
+    } finally {
       setSigningOut(false)
     }
   }
@@ -1651,11 +1652,12 @@ async function loadProfile(active) {
 const loadUsers = active => readSection('/customer/service-access/', 'service users', active)
 const loadApprovers = active => readSection('/customer/approvers/', 'authorized approvers', active)
 
-function useAccountRead(load) {
+function useAccountRead(load, enabled = true) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
+    if (!enabled) return
     let active = true
     // Skip an effect that React has already cleaned up during development.
     Promise.resolve().then(async () => {
@@ -1668,7 +1670,7 @@ function useAccountRead(load) {
       }
     })
     return () => { active = false }
-  }, [load, attempt])
+  }, [load, attempt, enabled])
   function retry() {
     setError('')
     setAttempt(n => n + 1)
@@ -1676,9 +1678,7 @@ function useAccountRead(load) {
   return { data, setData, error, retry }
 }
 
-function SharingSettings() {
-  const users = useAccountRead(loadUsers)
-  const signers = useAccountRead(loadApprovers)
+function SharingSettings({ users, signers }) {
 
   async function saveServiceUser(id, body) {
     const saved = await portalRequest('/customer/service-access/' + (id ? id + '/' : ''), {
@@ -1708,7 +1708,12 @@ function SharingSettings() {
 }
 
 function SharingStatus({ state, label }) {
-  if (!state.error) return <p role="status">Loading {label}…</p>
+  if (!state.error) return (
+    <section className="ac-sharing-loading" role="status">
+      <PanelHead title={label === 'service users' ? 'Account sharing' : 'Authorized approvers'} />
+      <p className="ac-hint">Loading {label}…</p>
+    </section>
+  )
   return (
     <div className="sv-message" role="alert">
       {state.error}{' '}
@@ -1722,6 +1727,10 @@ export default function AccountPage({ onSignOut }) {
   const { theme = 'light' } = useOutletContext() ?? {}
   const { data: account, setData: setAccount, error, retry } = useAccountRead(loadProfile)
   const loading = !account && !error
+  // Start both independent reads before the tab is clicked; retain their
+  // results while switching sections instead of remounting loading panels.
+  const users = useAccountRead(loadUsers, Boolean(account))
+  const signers = useAccountRead(loadApprovers, Boolean(account))
 
   const [searchParams] = useSearchParams()
   const [section, setSection] = useState(() =>
@@ -1730,6 +1739,8 @@ export default function AccountPage({ onSignOut }) {
   const [siteDialog, setSiteDialog] = useState(null)
   const [passwordOpen, setPasswordOpen] = useState(false)
   const tabListRef = useRef(null)
+  const paneRef = useRef(null)
+  const sectionChanged = useRef(false)
   const tabRefs = useRef({})
 
   const ready = Boolean(account)
@@ -1785,6 +1796,32 @@ export default function AccountPage({ onSignOut }) {
       : [...old.sites, { equipment_count: 0, ...saved }] }))
   }
 
+  useLayoutEffect(() => {
+    if (!sectionChanged.current) return
+    sectionChanged.current = false
+    const pane = paneRef.current
+    if (!pane) return
+
+    const headerHeight = document.querySelector('.portal-topbar')?.offsetHeight ?? 0
+    const visibleTop = headerHeight + 16
+    const paneTop = pane.getBoundingClientRect().top
+    // If the old tab was scrolled deep into its content, show the new tab
+    // from its beginning. Avoid reserving artificial height after the panel.
+    if (paneTop < visibleTop) {
+      window.scrollTo({
+        top: Math.max(0, window.scrollY + paneTop - visibleTop),
+        left: 0,
+        behavior: 'instant',
+      })
+    }
+  }, [section])
+
+  function selectSection(next) {
+    if (next === section) return
+    sectionChanged.current = true
+    setSection(next)
+  }
+
   function moveTab(event, index) {
     const last = SECTIONS.length - 1
     const keys = {
@@ -1802,8 +1839,8 @@ export default function AccountPage({ onSignOut }) {
 
     const next = SECTIONS[keys[event.key]].id
 
-    setSection(next)
-    tabRefs.current[next]?.focus()
+    selectSection(next)
+    tabRefs.current[next]?.focus({ preventScroll: true })
   }
 
   const company = account?.company
@@ -1931,7 +1968,7 @@ export default function AccountPage({ onSignOut }) {
                           <button
                             className="ac-stat"
                             type="button"
-                            onClick={() => setSection('sites')}
+                            onClick={() => selectSection('sites')}
                           >
                             {body}
                           </button>
@@ -1963,7 +2000,7 @@ export default function AccountPage({ onSignOut }) {
                       aria-selected={section === id}
                       aria-controls={`${idBase}-panel-${id}`}
                       tabIndex={section === id ? 0 : -1}
-                      onClick={() => setSection(id)}
+                      onClick={() => selectSection(id)}
                       onKeyDown={event => moveTab(event, index)}
                     >
                       <Icon size={20} aria-hidden="true" />
@@ -1977,66 +2014,67 @@ export default function AccountPage({ onSignOut }) {
                   ))}
                 </div>
 
-                {/* Keep inactive targets addressable without mounting their forms. */}
-                {SECTIONS.map(({ id }) => id !== section && (
+                <div className="ac-pane" ref={paneRef}>
+                  {/* Keep inactive targets addressable without mounting their forms. */}
+                  {SECTIONS.map(({ id }) => id !== section && (
+                    <div
+                      key={id}
+                      hidden
+                      role="tabpanel"
+                      id={`${idBase}-panel-${id}`}
+                      aria-labelledby={`${idBase}-tab-${id}`}
+                    />
+                  ))}
                   <div
-                    key={id}
-                    hidden
+                    key={section}
+                    className="ac-panel"
+                    id={`${idBase}-panel-${section}`}
                     role="tabpanel"
-                    id={`${idBase}-panel-${id}`}
-                    aria-labelledby={`${idBase}-tab-${id}`}
-                  />
-                ))}
-                <div
-                  key={section}
-                  className="ac-panel"
-                  id={`${idBase}-panel-${section}`}
-                  role="tabpanel"
-                  aria-labelledby={`${idBase}-tab-${section}`}
-                  tabIndex={0}
-                >
-                  {section === 'profile' && (
-                    <ProfilePanel
-                      account={account}
-                      onSaveCompany={saveCompany}
-                      onSaveContact={saveContact}
-                    />
-                  )}
+                    aria-labelledby={`${idBase}-tab-${section}`}
+                    tabIndex={0}
+                  >
+                    {section === 'profile' && (
+                      <ProfilePanel
+                        account={account}
+                        onSaveCompany={saveCompany}
+                        onSaveContact={saveContact}
+                      />
+                    )}
 
-                  {section === 'sites' && (
-                    <SitesPanel
-                      sites={account.sites}
-                      region={account.region}
-                      onAdd={() => setSiteDialog({ site: null })}
-                      onEdit={site => setSiteDialog({ site })}
-                    />
-                  )}
+                    {section === 'sites' && (
+                      <SitesPanel
+                        sites={account.sites}
+                        region={account.region}
+                        onAdd={() => setSiteDialog({ site: null })}
+                        onEdit={site => setSiteDialog({ site })}
+                      />
+                    )}
 
-                  {section === 'notifications' && (
-                    <PreferencesPanel
-                      preferences={account.preferences}
-                      onSave={savePreferences}
-                    />
-                  )}
+                    {section === 'notifications' && (
+                      <PreferencesPanel
+                        preferences={account.preferences}
+                        onSave={savePreferences}
+                      />
+                    )}
 
-                  {section === 'sharing' && <SharingSettings />}
+                    {section === 'sharing' && <SharingSettings users={users} signers={signers} />}
 
-                  {section === 'security' && (
-                    <SecurityPanel
-                      changedAt={account.password_changed_at}
-                      onChangePassword={() => setPasswordOpen(true)}
-                      onSignOut={onSignOut}
-                    />
-                  )}
+                    {section === 'security' && (
+                      <SecurityPanel
+                        changedAt={account.password_changed_at}
+                        onChangePassword={() => setPasswordOpen(true)}
+                        onSignOut={onSignOut}
+                      />
+                    )}
+                  </div>
+                  <p className="ac-footnote">
+                    Need to change something you cannot edit here, such as your
+                    login email or region?{' '}
+                    <a href="mailto:info@alethijahath.com">Contact support</a>{' '}
+                    and we will help.
+                  </p>
                 </div>
               </div>
-
-              <p className="ac-footnote">
-                Need to change something you cannot edit here, such as your
-                login email or region?{' '}
-                <a href="mailto:info@alethijahath.com">Contact support</a>{' '}
-                and we will help.
-              </p>
             </>
           )}
 

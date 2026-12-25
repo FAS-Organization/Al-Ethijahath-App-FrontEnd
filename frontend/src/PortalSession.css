@@ -1,0 +1,89 @@
+.portal-startup {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  box-sizing: border-box;
+  background: #fbfaf1;
+  color: #746963;
+  font: 14px/1.5 Arial, Helvetica, sans-serif;
+}
+.portal-startup[data-theme='dark'] { background: #171415; color: #b9aaa6; }
+.portal-startup-inner { display: grid; justify-items: center; gap: 16px; text-align: center; }
+.portal-startup-logo { width: 154px; max-width: 100%; height: auto; }
+.portal-startup-inner p { margin: 0; }
+.portal-startup-spinner {
+  width: 30px;
+  height: 30px;
+  box-sizing: border-box;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: portal-session-spin .8s linear infinite;
+}
+@keyframes portal-session-spin { to { transform: rotate(360deg); } }
+.portal-startup button {
+  padding: 9px 20px; border: 1px solid currentColor; border-radius: 8px;
+  background: transparent; color: inherit; cursor: pointer;
+}
+.portal-signout-dialog {
+  --session-surface: #fffdfd;
+  --session-text: #282321;
+  --session-muted: #746963;
+  --session-line: #e8e1d9;
+  --session-tint: #f6e8e5;
+  --session-accent: #8f000d;
+  width: min(420px, calc(100% - 32px));
+  max-width: none;
+  padding: 0;
+  border: 1px solid var(--session-line);
+  border-radius: 18px;
+  background: var(--session-surface);
+  color: var(--session-text);
+  box-shadow: 0 22px 70px rgb(0 0 0 / 23%);
+  font: 14px/1.55 Arial, Helvetica, sans-serif;
+}
+.portal-signout-dialog[data-theme='dark'] {
+  --session-surface: #211d1e; --session-text: #f1e9e5; --session-muted: #b9aaa6;
+  --session-line: #44363a; --session-tint: #3b252b; --session-accent: #ed9299;
+  color-scheme: dark;
+}
+.portal-signout-dialog::backdrop { background: rgb(15 9 10 / 52%); backdrop-filter: blur(3px); }
+.portal-signout-panel { padding: 26px; }
+.portal-signout-symbol {
+  display: grid; place-items: center; width: 46px; height: 46px;
+  border-radius: 12px; background: var(--session-tint); color: var(--session-accent);
+  margin-bottom: 18px;
+}
+.portal-signout-panel h2 { margin: 0; font: 400 25px/1.2 Georgia, serif; }
+.portal-signout-panel p { color: var(--session-muted); margin: 10px 0 24px; }
+.portal-signout-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.portal-signout-actions button {
+  padding: 10px 16px; border-radius: 8px; min-height: 44px;
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.portal-signout-cancel { background: transparent; color: var(--session-text); border: 1px solid var(--session-line); }
+.portal-signout-confirm { background: #b22222; border: 1px solid #b22222; color: white; }
+.portal-signout-actions button:focus-visible { outline: 2px solid var(--session-accent); outline-offset: 3px; }
+
+.portal-route-loading {
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding: 36px;
+  background: #fbfaf1;
+  color: #282321;
+  font: 14px/1.6 Arial, Helvetica, sans-serif;
+}
+.portal-route-loading-panel {
+  max-width: 1528px;
+  margin-inline: auto;
+  padding: 36px;
+  background: #fffdfd;
+  border: 1px solid #e8e1d9;
+  border-radius: 12px;
+}
+.portal-route-loading[data-theme='dark'] { background: #171415; color: #f1e9e5; }
+.portal-route-loading[data-theme='dark'] .portal-route-loading-panel { background: #211d1e; border-color: #44363a; }
+@media (max-width: 767px) {
+  .portal-route-loading, .portal-route-loading-panel { padding: 24px; }
+}

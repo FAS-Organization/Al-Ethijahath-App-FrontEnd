@@ -1145,7 +1145,7 @@ function ServiceList({
       target.focus({ preventScroll: true })
       target.scrollIntoView({
         block: 'start',
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        behavior: 'smooth',
       })
     })
     return () => cancelAnimationFrame(frame)

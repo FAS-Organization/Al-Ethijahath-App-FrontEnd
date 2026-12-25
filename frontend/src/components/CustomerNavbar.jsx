@@ -121,6 +121,7 @@ export default function CustomerNavbar({
       focusDrawer.current = false
     }
     function dismiss(event) {
+      if (document.querySelector('.portal-signout-dialog[open]')) return
       if (
         !rootRef.current?.contains(event.target) &&
         !toggleRef.current?.contains(event.target)
@@ -129,7 +130,7 @@ export default function CustomerNavbar({
       }
     }
     function escape(event) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !document.querySelector('.portal-signout-dialog[open]')) {
         setOpen(false)
         toggleRef.current?.focus()
       }
@@ -155,8 +156,7 @@ export default function CustomerNavbar({
     setSigningOut(true)
     setError('')
     try {
-      await onSignOut()
-      setOpen(false)
+      if (await onSignOut() !== false) setOpen(false)
     } catch {
       setError('Could not sign out. Please try again.')
     } finally {

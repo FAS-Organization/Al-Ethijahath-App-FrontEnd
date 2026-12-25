@@ -610,7 +610,20 @@
    breakdown, rather than three stacked metrics stretching the whole row. */
 .iv-summary .iv-summary-item--balance {
   padding: 9px 16px;
+  color: #fff7f3;
+  border-color: #78363b;
+  background: linear-gradient(125deg, #42171d, #742b34 100%);
 }
+.sv-page[data-theme='dark'] .iv-summary .iv-summary-item--balance {
+  border-color: #884652;
+  background: linear-gradient(125deg, #3a1820, #652d36 100%);
+}
+.iv-summary-item--balance .sv-summary-corner { display: none; }
+.iv-summary-item--balance .sv-summary-icon {
+  background: rgb(255 255 255 / 12%);
+  color: #fff1eb;
+}
+.sv-page .iv-summary-item--balance .iv-values strong { color: #fff8f5; }
 .iv-balance-main {
   display: flex;
   align-items: center;
@@ -664,6 +677,12 @@
   line-height: 1.2;
   font-weight: 600;
 }
+
+/* Keep the metric's lighter typography on its dark background. */
+.iv-summary-item--balance .iv-balance-total > span,
+.iv-summary-item--balance .iv-balance-breakdown dt { color: #f3d0cb; }
+.iv-summary-item--balance .iv-balance-breakdown,
+.iv-summary-item--balance .iv-balance-breakdown > div + div { border-color: rgb(255 255 255 / 18%); }
 
 /* Native disclosure, styled to match the existing cards and controls. */
 .iv-pending-charges {
@@ -723,7 +742,4 @@
   .iv-pending-list li { flex-wrap: wrap; gap: 6px; padding: 12px; }
   .iv-pending-charges > summary { padding: 12px; gap: 8px; }
   .iv-pending-body { padding: 12px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .iv-pending-chevron { transition: none; }
 }

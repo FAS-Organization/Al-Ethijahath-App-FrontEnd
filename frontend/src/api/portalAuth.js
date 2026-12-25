@@ -2,6 +2,29 @@
 const configured = import.meta.env?.VITE_API_BASE_URL
 const base = (configured || (import.meta.env?.DEV ? 'http://127.0.0.1:8000/api/v1' : '/api/v1')).replace(/\/+$/, '')
 const key = 'ethijahath.portal.tokens.v1'
+const tabStorage = globalThis.sessionStorage
+// No credentials in localStorage: only a shared session id and revision.
+// Open same-origin tabs exchange their sessionStorage token pair via a channel.
+const markerKey = 'ethijahath.portal.session.v2'
+const revisionKey = id => markerKey + '.revision.' + id
+const locks = globalThis.navigator?.locks
+let channel
+let markers
+try {
+  if (typeof window !== 'undefined' && locks && typeof BroadcastChannel !== 'undefined') {
+    markers = window.localStorage
+    markers.getItem(markerKey)
+    channel = new BroadcastChannel(markerKey)
+  }
+} catch { markers = undefined; channel = undefined }
+const shared = Boolean(channel && markers)
+const marker = () => shared ? markers.getItem(markerKey) : null
+const revision = id => shared && id ? Number(markers.getItem(revisionKey(id)) || 0) : 0
+let observedSession = marker()
+let endingSession = null
+const waiters = new Set()
+const identityLock = fn => shared ? locks.request(markerKey + '.identity', fn) : fn()
+const refreshLock = fn => shared ? locks.request(markerKey + '.refresh', fn) : fn()
 let refreshing
 let restoring
 let generation = 0
@@ -18,15 +41,91 @@ function publish(user) {
   activeUser = user
   for (const listener of listeners) listener()
 }
-function tokens() {
-  try { return JSON.parse(sessionStorage.getItem(key)) } catch { return null }
+function localPair() {
+  try { return JSON.parse(tabStorage.getItem(key)) } catch { return null }
 }
-function clear() {
+function tokens() {
+  const pair = localPair()
+  return !shared || (pair?.sessionId && pair.sessionId === marker()) ? pair : null
+}
+function resetLocal() {
   generation++
   refreshing = null
   restoring = null
-  sessionStorage.removeItem(key)
+  tabStorage.removeItem(key)
   publish(null)
+}
+function clear() {
+  const id = observedSession
+  if (shared) endingSession = id
+  resetLocal()
+  if (!shared) return Promise.resolve()
+  // Local sign-out is immediate. Only remove the same shared session, never a
+  // replacement login in a different tab.
+  return identityLock(() => {
+    if (marker() === id) {
+      markers.removeItem(markerKey)
+      if (id) markers.removeItem(revisionKey(id))
+    }
+    if (observedSession === id) observedSession = null
+    if (endingSession === id) endingSession = null
+  })
+}
+
+function acceptPair(pair) {
+  if (!shared || !pair?.access || !pair.refresh || !pair.sessionId ||
+      pair.sessionId !== marker() || pair.sessionId !== observedSession || pair.sessionId === endingSession ||
+      pair.revision !== revision(pair.sessionId)) return
+  save(pair)
+  for (const wake of waiters) wake()
+}
+
+function syncSession() {
+  if (!shared || marker() === observedSession) return
+  const old = localPair()
+  observedSession = marker()
+  logoutNotice = ''
+  resetLocal()
+  // Revoke any old copy, including the latest rotation if this tab held it.
+  if (old?.sessionId) void revoke(old.refresh).catch(() => {})
+  if (observedSession) void restore().catch(() => {})
+}
+
+if (shared) {
+  window.addEventListener('storage', event => {
+    if (event.key === markerKey || event.key === null) syncSession()
+  })
+  channel.addEventListener('message', ({ data }) => {
+    if (data?.kind === 'request') {
+      const pair = tokens()
+      if (pair?.sessionId === data.id && pair.revision === revision(data.id)) {
+        channel.postMessage({ kind: 'pair', pair })
+      }
+    } else if (data?.kind === 'pair') {
+      syncSession()
+      acceptPair(data.pair)
+    }
+  })
+}
+
+function obtainPair(id) {
+  const fresh = () => {
+    const pair = tokens()
+    return pair?.sessionId === id && pair.revision === revision(id) ? pair : null
+  }
+  const existing = fresh()
+  if (existing || !id || !shared) return Promise.resolve(existing)
+  return new Promise(resolve => {
+    const finish = () => {
+      waiters.delete(check)
+      clearTimeout(timer)
+      resolve(fresh())
+    }
+    const check = () => { if (fresh() || marker() !== id) finish() }
+    const timer = setTimeout(finish, 1200)
+    waiters.add(check)
+    channel.postMessage({ kind: 'request', id })
+  })
 }
 async function call(path, {body, access, asBlob, signal, method = body ? 'POST' : 'GET'} = {}) {
   const multipart = body instanceof FormData
@@ -48,7 +147,10 @@ async function call(path, {body, access, asBlob, signal, method = body ? 'POST' 
 }
 function save(pair) {
   if (!pair?.access || !pair.refresh) throw new Error('The server returned an incomplete session.')
-  sessionStorage.setItem(key, JSON.stringify({access: pair.access, refresh: pair.refresh}))
+  tabStorage.setItem(key, JSON.stringify({
+    access: pair.access, refresh: pair.refresh,
+    ...(shared && { sessionId: pair.sessionId, revision: pair.revision }),
+  }))
 }
 function allowed(user) { return ['customer', 'service_requester'].includes(user?.role) }
 
@@ -65,7 +167,7 @@ export async function registrationRegions(signal) {
 
 export function register(payload) { return call('/auth/register/', {body: payload}) }
 function requireCurrent(version) {
-  if (generation !== version) throw new Error('Your session has changed.')
+  if (generation !== version || (shared && marker() !== observedSession)) throw new Error('Your session has changed.')
 }
 
 async function revoke(refresh) {
@@ -87,25 +189,52 @@ export async function login(payload) {
     requireCurrent(version)
     throw new Error('Please use the staff admin to sign in with this account.')
   }
-  save(pair)
-  generation++
-  refreshing = null
-  restoring = null
-  logoutNotice = ''
-  publish(pair.user)
+  await identityLock(() => {
+    try { requireCurrent(version) } catch (error) {
+      void revoke(pair.refresh).catch(() => {})
+      throw error
+    }
+    if (shared) {
+      const old = localPair()
+      const oldId = marker()
+      const id = crypto.randomUUID()
+      observedSession = id
+      const next = { ...pair, sessionId: id, revision: 0 }
+      save(next)
+      markers.setItem(markerKey, id)
+      if (oldId) markers.removeItem(revisionKey(oldId))
+      channel.postMessage({ kind: 'pair', pair: tokens() })
+      if (old?.refresh) void revoke(old.refresh).catch(() => {})
+    } else save(pair)
+    generation++
+    refreshing = null
+    restoring = null
+    logoutNotice = ''
+    publish(pair.user)
+  })
 }
 async function rotate(pair, version) {
   try {
     const next = await call('/auth/refresh/', {body: {refresh: pair.refresh}})
-    if (generation !== version || tokens()?.refresh !== pair.refresh) {
+    if (generation !== version || (shared && marker() !== pair.sessionId) || tokens()?.refresh !== pair.refresh) {
       // A refresh already in flight can issue a token after local sign-out.
       void revoke(next?.refresh).catch(() => reportRevocationFailure(version + 1))
       throw new Error('Your session has changed.')
     }
-    save(next)
+    if (shared) {
+      const rotated = { ...next, sessionId: pair.sessionId, revision: pair.revision + 1 }
+      save(rotated)
+      markers.setItem(revisionKey(pair.sessionId), String(rotated.revision))
+      if (marker() !== pair.sessionId || generation !== version) {
+        void revoke(rotated.refresh).catch(() => reportRevocationFailure(version + 1))
+        if (localPair()?.sessionId === pair.sessionId) tabStorage.removeItem(key)
+        throw new Error('Your session has changed.')
+      }
+      channel.postMessage({ kind: 'pair', pair: tokens() })
+    } else save(next)
     return next.access
   } catch (error) {
-    if (generation === version && [401,403].includes(error.status) && tokens()?.refresh === pair.refresh) clear()
+    if (generation === version && [401,403].includes(error.status) && tokens()?.refresh === pair.refresh) void clear()
     throw error
   }
 }
@@ -124,7 +253,20 @@ export async function portalRequest(path, options = {}) {
     if (!next) throw error
     if (next.access === pair.access) {
       if (!refreshing) {
-        const pending = rotate(pair, version).finally(() => {
+        const pending = refreshLock(async () => {
+          requireCurrent(version)
+          let latest = tokens()
+          if (shared && latest?.revision !== revision(observedSession)) {
+            latest = await obtainPair(observedSession)
+            requireCurrent(version)
+            if (!latest) {
+              resetLocal()
+              throw new Error('The current session is unavailable. Please sign in again.')
+            }
+          }
+          if (!latest) throw new Error('Please sign in.')
+          if (latest.access === pair.access) await rotate(latest, version)
+        }).finally(() => {
           if (refreshing === pending) refreshing = null
         })
         refreshing = pending
@@ -139,7 +281,7 @@ export async function portalRequest(path, options = {}) {
       requireCurrent(version)
       return result
     } catch (retryError) {
-      if (generation === version && retryError.status === 401 && tokens()?.access === next.access) clear()
+      if (generation === version && retryError.status === 401 && tokens()?.access === next.access) void clear()
       throw retryError
     }
   }
@@ -155,15 +297,16 @@ export function restore() {
 }
 async function restoreSession() {
   const version = generation
-  if (!tokens()?.refresh) return
+  if (!tokens()?.refresh && shared && observedSession) await obtainPair(observedSession)
+  if (generation !== version || !tokens()?.refresh) return
   try {
     const user = await portalRequest('/auth/me/')
-    if (generation !== version) return
+    if (generation !== version || (shared && marker() !== observedSession)) return
     if (allowed(user)) publish(user)
-    else clear()
+    else void clear()
   } catch (error) {
     if (generation !== version) return
-    if ([401,403].includes(error.status)) clear()
+    if ([401,403].includes(error.status)) void clear()
     else throw error
   }
 }
@@ -196,9 +339,10 @@ export async function logout() {
   const pair = tokens()
   logoutNotice = ''
   // Clear this device before doing any network work.
-  clear()
+  const clearing = clear()
   const version = generation
   try {
+    await clearing
     await revoke(pair?.refresh)
   } catch {
     // A late failure must not affect a newer sign-in.

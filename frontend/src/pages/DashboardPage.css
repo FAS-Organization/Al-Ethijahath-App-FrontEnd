@@ -2794,9 +2794,6 @@ html:has(.ed-dashboard) {
   }
 }
 
-/* =========================================================
-   REDUCED MOTION
-   ========================================================= */
 /* Pending service charges, immediately above the summary cards */
 .ed-charge-strip {
   margin: 0 0 16px;

@@ -949,13 +949,10 @@ export default function QuotationsPage() {
     feed.refresh()
   }
 
-  if (failed) return <p className="qt-notice" role="alert">Could not load quotations. Refresh to check the latest status.</p>
-  if (!records) return <p className="qt-notice" role="status">Loading inspections and quotations…</p>
-
   return (
     <div className="qt-page" data-theme={theme}>
 
-      <main className="qt-main" id="qt-main" tabIndex={-1}>
+      <main className="qt-main" id="qt-main" tabIndex={-1} aria-busy={!records && !failed}>
         <div className="qt-content">
           <div className="qt-page-heading">
             <div>
@@ -974,6 +971,12 @@ export default function QuotationsPage() {
             </a>
           </div>
 
+          {failed ? (
+            <div className="qt-loading-panel" role="alert">Could not load quotations. Refresh to check the latest status.</div>
+          ) : !records ? (
+            <div className="qt-loading-panel" role="status">Loading inspections and quotations…</div>
+          ) : (
+            <>
           {missing && <p role="status" className="qt-notice">This quotation is unavailable. Review your records below.</p>}
 
           <section className="qt-attention" aria-labelledby="qt-attention-title">
@@ -1365,10 +1368,12 @@ export default function QuotationsPage() {
             </div>
           </section>
 
+            </>
+          )}
           <div className="portal-page-footer-space" aria-hidden="true" />
         </div>
 
-        {selectedQuotation ? (
+        {!failed && selectedQuotation ? (
           <QuotationDialog
             quotation={selectedQuotation}
             versions={selectedVersions}

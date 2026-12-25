@@ -81,7 +81,11 @@ export default function CustomerPortalLayout({ theme, onToggleTheme, serviceOnly
       </CustomerNavbar>
 
       <div className="ae-nav-content">
-        <Suspense fallback={<div role="status">Loading page…</div>}>
+        <Suspense fallback={
+          <div className="portal-route-loading" data-theme={theme}>
+            <div role="status" className="portal-route-loading-panel">Loading page…</div>
+          </div>
+        }>
           <Outlet context={{ theme }} />
         </Suspense>
       </div>

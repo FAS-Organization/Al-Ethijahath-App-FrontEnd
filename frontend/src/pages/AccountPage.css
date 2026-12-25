@@ -249,6 +249,10 @@
   gap: 28px;
 }
 
+.ac-pane {
+  min-width: 0;
+}
+
 .ac-tabs {
   position: sticky;
   top: 24px;
@@ -980,8 +984,8 @@
   transition: transform 320ms var(--sv-ease);
 }
 
-.ac-footnote {
-  margin-top: 24px !important;
+.ac-page .ac-footnote {
+  margin: 24px 0 0;
   color: var(--sv-muted);
   font-size: 12px;
 }
@@ -1561,3 +1565,7 @@
     transform: rotate(360deg);
   }
 }
+/* Keep scroll anchoring from jumping to the newly mounted account panel. */
+.ac-page .sv-content { overflow-anchor: none; }
+html:has(.ac-page) { scrollbar-gutter: stable; }
+.ac-sharing-loading { min-block-size: 138px; }

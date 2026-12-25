@@ -66,11 +66,11 @@ function formatDate(value, includeTime = false) {
 // DASHBOARD MOTION
 // =========================================================
 
-function useDashboardMotion(rootRef, ready, reducedMotion) {
+function useDashboardMotion(rootRef, ready) {
   useEffect(() => {
     const root = rootRef.current
 
-    if (!root || !ready || reducedMotion) return
+    if (!root || !ready) return
     if (!('IntersectionObserver' in window)) return
 
     const animations = new Set()
@@ -143,14 +143,13 @@ function useDashboardMotion(rootRef, ready, reducedMotion) {
       animations.forEach(animation => animation.cancel())
       animations.clear()
     }
-  }, [rootRef, ready, reducedMotion])
+  }, [rootRef, ready])
 }
 
 function AnimatedValue({
   value,
   currency = false,
   suffix = '',
-  reducedMotion = false,
 }) {
   const elementRef = useRef(null)
   const currentValueRef = useRef(0)
@@ -182,7 +181,7 @@ function AnimatedValue({
       currentValueRef.current = target
     }
 
-    if (reducedMotion || !('IntersectionObserver' in window)) {
+    if (!('IntersectionObserver' in window)) {
       showFinal()
       return
     }
@@ -237,7 +236,7 @@ function AnimatedValue({
       observer.disconnect()
       cancelAnimationFrame(frameId)
     }
-  }, [target, currency, suffix, reducedMotion])
+  }, [target, currency, suffix])
 
   return (
     <span className="ed-animated-value">
@@ -392,11 +391,10 @@ function Dashboard({
   const { theme = 'light' } = useOutletContext() ?? {}
   const [period, setPeriod] = useState('6')
   const [query, setQuery] = useState('')
-  const reducedMotion = false
 
 
   const ready = !loading && !error && Boolean(data)
-  useDashboardMotion(dashboardRef, ready, reducedMotion)
+  useDashboardMotion(dashboardRef, ready)
 
   const equipment = ready ? data.equipment : []
   const jobs = ready ? data.activeJobs : []
@@ -633,7 +631,6 @@ function Dashboard({
                         <AnimatedValue
                           value={value}
                           currency={currency}
-                          reducedMotion={reducedMotion}
                         />
                       </strong>
 
@@ -671,7 +668,6 @@ function Dashboard({
                     <strong>
                       <AnimatedValue
                         value={completed}
-                        reducedMotion={reducedMotion}
                       />
                     </strong>
                     <span>completed services in this period</span>
@@ -734,7 +730,7 @@ function Dashboard({
                             tick={{ fill: 'var(--ed-muted)', fontSize: 12 }}
                           />
 
-                          <Tooltip content={<ServiceTooltip />} />
+                          <Tooltip isAnimationActive={true} content={<ServiceTooltip />} />
 
                           <Area
                             type="monotone"
@@ -742,7 +738,7 @@ function Dashboard({
                             stroke="var(--ed-accent)"
                             strokeWidth={3}
                             fill="url(#ed-service-gradient)"
-                            isAnimationActive={!reducedMotion}
+                            isAnimationActive={true}
                             animationDuration={700}
                             activeDot={{
                               r: 5,
@@ -783,7 +779,7 @@ function Dashboard({
                             endAngle={-270}
                             paddingAngle={paid && outstanding ? 4 : 0}
                             stroke="none"
-                            isAnimationActive={!reducedMotion}
+                            isAnimationActive={true}
                             animationDuration={700}
                           >
                             {paymentChart.map(item => (
@@ -804,7 +800,6 @@ function Dashboard({
                                 : 0
                             }
                             suffix="%"
-                            reducedMotion={reducedMotion}
                           />
                         </strong>
                         <span>paid</span>

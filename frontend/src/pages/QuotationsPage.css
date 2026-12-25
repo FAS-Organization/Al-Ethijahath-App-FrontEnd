@@ -1872,3 +1872,14 @@ body:has(.qt-page) {
     padding-inline: 8px;
   }
 }
+/* Loading/error presentation matches the service and AMC panels. */
+.qt-loading-panel {
+  padding: 36px;
+  border: 1px solid var(--qt-line);
+  border-radius: 12px;
+  background: var(--qt-surface);
+}
+
+@media (max-width: 767px) {
+  .qt-loading-panel { padding: 24px; }
+}
